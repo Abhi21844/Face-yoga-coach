@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Face Yoga Coach</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="A private, on-device face yoga coach. Your camera never leaves your phone.">
+
+<!-- Home screen install (iOS) -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Face Yoga">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#f6f3ee" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101816" media="(prefers-color-scheme: dark)">
+
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="brand">
+      <img src="icons/icon.svg" alt="" width="32" height="32">
+      <span>Face Yoga Coach</span>
+    </div>
+    <div class="top-actions">
+      <button id="btnSound" class="icon-btn" aria-label="Voice coaching on" title="Voice coaching">🔊</button>
+      <button id="btnTheme" class="icon-btn" aria-label="Theme: auto" title="Theme">◐</button>
+    </div>
+  </header>
+
+  <!-- HOME -->
+  <section id="home" class="screen">
+    <div class="card hero">
+      <p class="eyebrow">Daily streak</p>
+      <p class="streak"><span id="streakNum">0</span> <span id="streakUnit">days</span></p>
+      <p id="streakNote" class="muted">Finish one session to start your streak.</p>
+    </div>
+
+    <button id="btnStart" class="btn big primary">Start session</button>
+    <p class="privacy">🔒 Runs fully on your phone. Video and images are never uploaded.</p>
+    <p id="homeError" class="error" role="alert" hidden></p>
+
+    <h2 class="section-title">Or practise one exercise</h2>
+    <ul id="exerciseList" class="ex-list"></ul>
+
+    <p id="storageNote" class="muted small" hidden>Heads up: this browser mode can't save history, so your streak won't be kept.</p>
+  </section>
+
+  <!-- SESSION -->
+  <section id="session" class="screen" hidden>
+    <div class="stage" id="stage">
+      <video id="video" playsinline muted autoplay></video>
+      <canvas id="overlay"></canvas>
+      <div id="stepPill" class="pill"></div>
+      <div id="stageMsg" class="stage-msg" aria-live="polite"></div>
+    </div>
+
+    <div class="card coach-card">
+      <h2 id="exName">Cheek lift</h2>
+      <p id="exHow" class="muted"></p>
+      <p id="coachText" class="coach-text" aria-live="polite">Getting ready…</p>
+
+      <div class="row">
+        <div id="repDots" class="dots" aria-label="Reps"></div>
+        <span id="repText" class="muted small"></span>
+      </div>
+
+      <div class="bar-label"><span>Hold</span><span id="holdText">0.0 / 3 s</span></div>
+      <div class="bar"><div id="holdFill" class="fill"></div></div>
+
+      <div class="bar-label"><span>Your movement</span><span class="muted small">line = target</span></div>
+      <div class="bar meter"><div id="meterFill" class="fill"></div><div id="meterMark" class="mark"></div></div>
+
+      <label class="slider" for="sens">
+        <span class="bar-label"><span>Sensitivity</span><span id="sensVal">6</span></span>
+        <input id="sens" type="range" min="1" max="10" step="0.5" value="6">
+        <span class="muted small">Not triggering? Slide right. Triggering too easily? Slide left.</span>
+      </label>
+    </div>
+
+    <div class="btn-row">
+      <button id="btnSkip" class="btn secondary">Skip</button>
+      <button id="btnEnd" class="btn ghost">End</button>
+    </div>
+  </section>
+
+  <!-- SUMMARY -->
+  <section id="summary" class="screen" hidden>
+    <div class="card hero center">
+      <p class="eyebrow">Session score</p>
+      <div class="score-ring" id="scoreRing"><span id="scoreNum">0</span></div>
+      <p id="scoreLabel" class="score-label"></p>
+      <p id="sumStreak" class="muted"></p>
+    </div>
+    <ul id="sumList" class="sum-list"></ul>
+    <button id="btnAgain" class="btn big primary">Practise again</button>
+    <button id="btnHome" class="btn secondary">Done</button>
+  </section>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
