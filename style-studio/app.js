@@ -1,4 +1,5 @@
 import * as L from './logic.js';
+import { WHATIF } from './data.js';
 import { HAIR_TEXTURE, HAIR_DENSITY, BEARD_GROWTH, BUILD, FACE_SHAPES, HAIR_COLORS, EYE_COLORS, QUIZ, SETTINGS, SEASONS, GLASSES_STYLES } from './data.js';
 
 const MP_VERSION = '0.10.14';
@@ -16,10 +17,27 @@ const fresh = () => ({
   face: null, colors: null, quiz: { answers: [null, null, null, null], setting: null }, body: null, proportion: null,
 });
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } }, del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } } };
-let P = (() => { try { return { ...fresh(), ...JSON.parse(store.get(KEY) || 'null') }; } catch { return fresh(); } })();
-const save = () => store.set(KEY, JSON.stringify(P));
+// Kiosk mode (?kiosk=1) is for a shared store tablet: nothing is saved, and it resets itself when idle.
+const KIOSK = new URLSearchParams(location.search).get('kiosk');
+function sane(p) {
+  const ok = p && typeof p === 'object' && ['men', 'women', 'mix'].includes(p.presentation)
+    && Array.isArray(p.quiz && p.quiz.answers) && p.quiz.answers.length === 4;
+  if (!ok) return fresh();
+  const faceOk = p.face && FACE_SHAPES[p.face.shape] && ['soft', 'medium', 'strong'].includes(p.face.jawStrength);
+  const c = p.colors, colOk = c && c.skinLab && [c.skinLab.L, c.skinLab.a, c.skinLab.b].every(Number.isFinite) && ['cool', 'neutral', 'warm'].includes(c.undertone) && HAIR_COLORS.some((h) => h.id === c.hair) && EYE_COLORS.some((e) => e.id === c.eye);
+  const out = { ...fresh(), ...p };
+  if (!faceOk || !colOk) { out.face = null; out.colors = null; out.done = false; }
+  if (!HAIR_TEXTURE[out.texture]) out.texture = 'straight';
+  if (!HAIR_DENSITY[out.density]) out.density = 'full';
+  if (!BEARD_GROWTH[out.growth]) out.growth = 'medium';
+  if (!BUILD[out.build]) out.build = 'average';
+  return out;
+}
+let P = (() => { if (KIOSK) return fresh(); try { return sane(JSON.parse(store.get(KEY) || 'null')); } catch { return fresh(); } })();
+const save = () => { if (!KIOSK) store.set(KEY, JSON.stringify(P)); };
 
 // Session-only state (photo stays in memory)
+const tryState = { style: null, frame: null, custom: null };
 const S = { step: 1, photo: null, lm: null, manual: false, detected: null, warning: '', tab: 'look', R: null };
 
 /* ---------- Helpers ---------- */
@@ -73,19 +91,29 @@ $('btnTheme').onclick = () => { theme = THEMES[(THEMES.indexOf(theme) + 1) % 3];
 
 /* ---------- Screens ---------- */
 function showScreen(name) {
+  stopSpeech();
   for (const s of ['welcome', 'wizard', 'results']) $(s).hidden = s !== name;
   $('tabbar').hidden = name !== 'results';
   $('btnRestart').hidden = name === 'welcome';
   window.scrollTo(0, 0);
 }
 $('btnStart').onclick = () => { S.step = 1; showScreen('wizard'); renderStep(); };
-$('btnContinue').onclick = () => showResults('look');
+$('btnContinue').onclick = () => showResults('stylist');
 $('btnRestart').onclick = () => {
   if (!confirm('Start over? This clears your saved style profile from this device.')) return;
-  stopCamera(); store.del(KEY); P = fresh(); Object.assign(S, { photo: null, lm: null, manual: false, detected: null, warning: '' });
-  $('btnContinue').hidden = true; showScreen('welcome');
+  resetAll();
 };
-if (P.done && P.face && P.colors) $('btnContinue').hidden = false;
+if (P.done && P.face && P.colors && !KIOSK) $('btnContinue').hidden = false;
+function resetAll() {
+  stopCamera(); store.del(KEY); P = fresh(); Object.assign(S, { photo: null, lm: null, manual: false, detected: null, warning: '', script: null, R: null });
+  tryState.style = tryState.frame = tryState.custom = null;
+  $('btnContinue').hidden = true; showScreen('welcome');
+}
+if (KIOSK) {
+  let idle; const arm = () => { clearTimeout(idle); idle = setTimeout(() => { if (!$('welcome').hidden) return; resetAll(); }, 120000); };
+  for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(ev, arm, { passive: true });
+  arm();
+}
 
 /* ---------- Wizard ---------- */
 const STEPS = 5;
@@ -103,12 +131,12 @@ function renderStep() {
   updateNext();
   window.scrollTo(0, 0);
 }
-function updateNext() { $('btnNext').disabled = S.step === 2 && !(S.lm || S.manual); }
+function updateNext() { $('btnNext').disabled = S.step === 2 && !(S.lm || S.manual || (P.face && P.colors)); }
 $('btnBack').onclick = () => { stopCamera(); S.step = Math.max(1, S.step - 1); renderStep(); };
 $('btnNext').onclick = () => {
   stopCamera();
   if (S.step < STEPS) { S.step++; renderStep(); return; }
-  P.done = true; save(); showResults('look');
+  P.done = true; save(); showResults('stylist');
 };
 
 /* Step 1 */
@@ -130,7 +158,7 @@ $('inHeight').oninput = (e) => {
 };
 
 /* Step 2: scan */
-let stream = null, camOn = false, okSince = 0, lastT = 0;
+let stream = null, camOn = false, okSince = 0, lastT = 0, camToken = 0;
 const probe = document.createElement('canvas');
 function showScanPane(name) {
   $('scanStart').hidden = name !== 'start'; $('scanCam').hidden = name !== 'cam'; $('scanDone').hidden = name !== 'done';
@@ -141,6 +169,7 @@ function renderStep2() {
   $('btnDemo').hidden = !DEMO;
   showScanPane(S.lm ? 'done' : 'start');
   if (S.lm) drawPreview();
+  const keep = $('btnKeepSaved'); keep.hidden = !!S.lm || !(P.face && P.colors);
 }
 $('btnUpload').onclick = () => $('fileFace').click();
 $('fileFace').onchange = async (e) => {
@@ -148,10 +177,11 @@ $('fileFace').onchange = async (e) => {
   if (!f) return;
   try { await analysePhoto(await fileToCanvas(f)); } catch (err) { scanFailed(err); }
 };
+$('btnKeepSaved').onclick = () => { S.manual = true; S.step = 3; renderStep(); };
 $('btnSkipScan').onclick = () => {
-  S.manual = true; S.lm = null; S.photo = null;
-  P.face = P.face || { shape: 'oval', jawStrength: 'medium' };
-  P.colors = P.colors || { skinHex: '#e3b48f', skinLab: L.hexToLab('#e3b48f'), undertone: 'neutral', hair: 'brown', eye: 'brown', depthOverride: null };
+  S.manual = true; S.lm = null; S.photo = null; S.detected = null; P.obs = null;
+  P.face = { shape: 'oval', jawStrength: 'medium' };
+  P.colors = { skinHex: '#e3b48f', skinLab: L.hexToLab('#e3b48f'), undertone: 'neutral', hair: 'brown', eye: 'brown', depthOverride: null }; save();
   S.step = 3; renderStep();
 };
 $('btnRetake').onclick = () => { S.lm = null; S.photo = null; S.manual = false; renderStep2(); updateNext(); };
@@ -180,6 +210,7 @@ async function fileToCanvas(file) {
 }
 function scanFailed(err) {
   console.error(err);
+  $('scanSummary').textContent = '';
   const offline = /fetch|network|load|import|wasm|model/i.test(String(err && err.message));
   scanError(offline
     ? 'Could not load the on-device face model (needs an internet connection the first time). You can still continue by entering your details manually.'
@@ -187,7 +218,7 @@ function scanFailed(err) {
   $('scanBusy').hidden = true; showScanPane('start');
 }
 async function analysePhoto(canvas) {
-  scanError(''); $('scanBusy').hidden = false;
+  scanError(''); $('scanSummary').textContent = ''; $('scanBusy').hidden = false;
   try {
     await loadFace();
     const res = faceLm.detect(canvas);
@@ -199,16 +230,21 @@ async function analysePhoto(canvas) {
 function finishAnalysis(canvas, lm) {
   const w = canvas.width, h = canvas.height;
   const m = L.faceMeasures(lm, w, h);
+  const usable = L.photoUsable(m);
+  if (!usable.ok) { scanFailed(new Error(usable.msg)); return; }
   const { shape, jawStrength } = L.classifyFaceShape(m);
   const img = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h);
   const col = L.analyseColours(img.data, w, h, lm, m);
   if (!col) { scanFailed(new Error('We could not read colours from that photo.')); return; }
   const q = L.captureQuality(m, { a: col.lumaA ?? 130, b: col.lumaB ?? 130 });
+  P.obs = L.faceObservations(img.data, w, h, lm, m);
   S.warning = q.ok ? '' : `Photo note: ${q.msg.toLowerCase()}. Results may be off; adjust below.`;
   const hairLab = col.hairRgb && L.rgbToLab(...col.hairRgb);
   const hairOk = hairLab && L.deltaE(hairLab, col.skinLab) > 14 && !(hairLab.L > 88 && L.labChroma(hairLab) < 10);
   S.photo = canvas; S.lm = lm; S.manual = false;
+  tryState.style = tryState.frame = tryState.custom = null;
   S.detected = { m, hairGuess: !!hairOk, eyeGuess: !!col.eyeRgb, skinHex: col.skinHex };
+  P.obs = P.obs || null;
   P.face = { shape, jawStrength, m: { length: m.length, jaw: m.jaw, fore: m.fore } };
   P.colors = {
     skinHex: col.skinHex, skinLab: col.skinLab, undertone: L.undertoneFromLab(col.skinLab),
@@ -244,10 +280,14 @@ function drawCrop(g, cw, ch, photo, lm, scale = 1.9) {
 $('btnCamera').onclick = startCamera;
 async function startCamera() {
   scanError(''); showScanPane('cam'); $('btnCapture').disabled = true; $('camMsg').textContent = 'Starting camera…';
+  const token = ++camToken;
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('This browser cannot open the camera. Try uploading a photo instead.');
     await loadFace();
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false });
+    if (token !== camToken) return; // cancelled while the model loaded
+    const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false });
+    if (token !== camToken) { st.getTracks().forEach((t) => t.stop()); return; } // cancelled while asking for the camera
+    stream = st;
     const v = $('video'); v.srcObject = stream; await v.play();
     camOn = true; okSince = 0; requestAnimationFrame(camLoop);
   } catch (e) {
@@ -257,7 +297,7 @@ async function startCamera() {
   }
 }
 function stopCamera() {
-  camOn = false;
+  camToken++; camOn = false;
   if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
   const v = $('video'); if (v) v.srcObject = null;
 }
@@ -297,7 +337,7 @@ const SKIN_TONES = [['s1', 'Very light', '#f6dcc9'], ['s2', 'Light', '#efc7a8'],
 function renderStep3() {
   const d = S.detected;
   $('detectedCard').innerHTML = S.lm && d
-    ? `<h3>From your photo</h3><dl class="kv"><dt>Face</dt><dd>${(d.m.length).toFixed(2)}× longer than wide</dd><dt>Jaw</dt><dd>${Math.round(d.m.jaw * 100)}% of cheek width</dd><dt>Forehead</dt><dd>${Math.round(d.m.fore * 100)}% of cheek width</dd></dl>${S.warning ? `<div class="note">${S.warning}</div>` : ''}${!d.hairGuess ? '<div class="note">We could not read your hair colour reliably. Please pick it below.</div>' : ''}`
+    ? `<h3>From your photo</h3><p>We found a <b>${FACE_SHAPES[P.face.shape].name.toLowerCase()}</b> face with a <b>${P.face.jawStrength}</b> jawline.</p><details class="muted small"><summary>Show the measurements</summary><p>Length is ${(d.m.length).toFixed(2)}× the width. Jaw is ${Math.round(d.m.jaw * 100)}% and forehead ${Math.round(d.m.fore * 100)}% of cheek width.</p></details>${S.warning ? `<div class="note">${S.warning}</div>` : ''}<div class="note">We guess hair and eye colour from small patches of the photo, so please confirm them below.</div>`
     : '<h3>Manual entry</h3><p class="muted small">No photo scan: choose the options that fit you best. For the most accurate colour match, use the scan later.</p>';
   const shapeOpts = Object.entries(FACE_SHAPES).map(([k, v]) => [k, v.name]);
   chipGroup($('cShape'), shapeOpts, P.face.shape, (v) => { P.face.shape = v; save(); });
@@ -316,7 +356,7 @@ $('btnUndertoneHelp').onclick = () => { $('undertoneHelp').hidden = !$('underton
 function updateSeasonPreview() {
   const info = L.pickSeason({ skinLab: P.colors.skinLab, undertone: P.colors.undertone, hairId: P.colors.hair, eyeId: P.colors.eye, depth: P.colors.depthOverride });
   const s = SEASONS[info.season];
-  $('seasonPreview').innerHTML = `<p class="eyebrow">Your colour season</p><span class="big-tag">${info.season}</span>${dots([...s.best.slice(0, 5), ...s.neutrals.slice(0, 2)])}<p class="muted small">${s.blurb}</p>`;
+  $('seasonPreview').innerHTML = `<p class="eyebrow">Your colour season</p><span class="big-tag">${info.season}</span>${dots([...s.best.slice(0, 5), ...s.neutrals.slice(0, 2)])}<p class="muted small">${s.blurb}</p>${info.tentative ? `<div class="note">Close call: this could also be ${info.alternatives.join(' or ')}. Photos vary with light, so check your skin, hair and eye colour above.</div>` : ''}`;
 }
 
 /* Step 4: quiz */
@@ -360,18 +400,79 @@ $('fileBody').onchange = async (e) => {
 /* ---------- Results ---------- */
 function showResults(tab) {
   S.R = L.deriveResults(P);
+  if (S.R) S.script = L.stylistScript(S.R, P);
   if (!S.R) { S.step = 1; showScreen('wizard'); renderStep(); return; }
   showScreen('results'); setTab(tab || S.tab);
 }
 document.querySelectorAll('#tabbar button').forEach((b) => { b.onclick = () => { setTab(b.dataset.tab); window.scrollTo(0, 0); }; });
 function setTab(t) {
   S.tab = t;
-  document.querySelectorAll('#tabbar button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
-  for (const id of ['look', 'hair', 'colors', 'outfits', 'tryon']) $('tab-' + id).hidden = id !== t;
-  ({ look: renderLook, hair: renderHair, colors: renderColors, outfits: renderOutfits, tryon: renderTryOn })[t](S.R, $('tab-' + t));
+  document.querySelectorAll('#tabbar button').forEach((b) => { b.classList.toggle('on', b.dataset.tab === t); if (b.dataset.tab === t) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  if (t !== 'stylist') stopSpeech();
+  for (const id of ['stylist', 'look', 'hair', 'colors', 'outfits', 'tryon']) $('tab-' + id).hidden = id !== t;
+  ({ stylist: renderStylist, look: renderLook, hair: renderHair, colors: renderColors, outfits: renderOutfits, tryon: renderTryOn })[t](S.R, $('tab-' + t));
 }
 const rec = (list) => list.map(([n, why]) => `<div class="rec"><b>${n}</b><span>${why}</span></div>`).join('');
 const DISCLAIMER = '<p class="disclaimer">These are style guidelines, not rules. Wear what makes you feel confident.</p>';
+/* ---------- The talking stylist ---------- */
+const synth = 'speechSynthesis' in window ? window.speechSynthesis : null;
+let speakToken = 0, voiceName = store.get('ss.voice') || '', rate = parseFloat(store.get('ss.rate') || '1');
+function enVoices() { return synth ? synth.getVoices().filter((v) => /^en/i.test(v.lang)) : []; }
+function pickVoice() {
+  const vs = enVoices();
+  return vs.find((v) => v.name === voiceName)
+    || vs.find((v) => /Daniel|Google UK English Male|Aaron|Rishi|Alex|Fred/i.test(v.name))
+    || vs.find((v) => /^en-(IN|GB)/i.test(v.lang)) || vs[0] || null;
+}
+function stopSpeech() { speakToken++; if (synth) synth.cancel(); document.querySelectorAll('.line.speaking').forEach((e) => e.classList.remove('speaking')); const b = $('btnTalk'); if (b) b.textContent = '▶ Listen to my style review'; }
+// Speak a list of DOM line elements one after another, highlighting each.
+function speakLines(els) {
+  if (!synth) return;
+  synth.cancel(); const token = ++speakToken; let i = 0;
+  const next = () => {
+    if (token !== speakToken) return;
+    document.querySelectorAll('.line.speaking').forEach((e) => e.classList.remove('speaking'));
+    if (i >= els.length) { stopSpeech(); return; }
+    const el = els[i++]; el.classList.add('speaking'); el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const u = new SpeechSynthesisUtterance(el.textContent); const v = pickVoice(); if (v) { u.voice = v; u.lang = v.lang; } u.rate = rate;
+    u.onend = next; u.onerror = next; synth.speak(u);
+  };
+  next();
+}
+function renderStylist(R, el) {
+  const sections = S.script;
+  const bubbles = sections.map((s) => `<div class="bubble" data-id="${s.id}"><div class="bub-head"><b>${s.title}</b>${synth ? `<button class="mini play" data-sec="${s.id}" aria-label="Play ${s.title}">▶</button>` : ''}</div>${s.lines.map((l) => `<p class="line">${l}</p>`).join('')}</div>`).join('');
+  const whatKinds = ['beardLong', 'beardFull', 'beardStubble', 'cleanShaven', 'hairShort', 'hairLong'].filter((k) => P.presentation !== 'women' || k.startsWith('hair'));
+  el.innerHTML = `<h2>Your stylist</h2>
+    <div class="card stylist-card"><div class="avatar">${L.STYLIST_NAME[0]}</div><div><b>${L.STYLIST_NAME}</b><p class="muted small">Personal stylist · speaks to you, on this device only</p></div></div>
+    ${synth ? `<button class="btn big primary" id="btnTalk">▶ Listen to my style review</button>
+    <div class="inline wrap" style="margin-bottom:12px"><select id="voiceSel" aria-label="Voice"></select><div class="chips tight" id="rateChips"></div></div>`
+      : '<div class="note">Spoken audio is not supported in this browser. You can still read the review below.</div>'}
+    ${bubbles}
+    <h3 class="section-title">Ask ${L.STYLIST_NAME}: what if I…</h3>
+    <div class="chips" id="whatIf">${whatKinds.map((k) => `<button class="chip" data-k="${k}">${WHATIF[k].label}</button>`).join('')}</div>
+    <div class="bubble" id="whatAns" hidden></div>
+    <div class="note">Realistic photo previews (you with a bigger beard or shorter hair) need an AI image service and are not switched on yet. ${L.STYLIST_NAME} describes how each change would look on your face shape.</div>
+    ${P.obs ? '<p class="muted small">Eye, skin and symmetry comments come from your photo and are cosmetic observations, not medical advice. Lighting and phone beauty filters can change them, so retake in daylight if something looks off.</p>' : ''}${DISCLAIMER}`;
+  if (!synth) return;
+  const sel = $('voiceSel');
+  const fill = () => { const vs = enVoices(); const cur = pickVoice(); sel.innerHTML = vs.map((v) => `<option value="${v.name}" ${cur && v.name === cur.name ? 'selected' : ''}>${v.name}</option>`).join('') || '<option>Default voice</option>'; };
+  fill(); synth.onvoiceschanged = fill;
+  sel.onchange = () => { voiceName = sel.value; store.set('ss.voice', voiceName); };
+  chipGroup($('rateChips'), [['0.9', 'Slow'], ['1', 'Normal'], ['1.15', 'Fast']], String(rate), (v) => { rate = parseFloat(v); store.set('ss.rate', v); });
+  $('btnTalk').onclick = () => {
+    if ($('btnTalk').textContent.startsWith('■')) { stopSpeech(); return; }
+    $('btnTalk').textContent = '■ Stop'; speakLines([...el.querySelectorAll('.bubble:not(#whatAns) .line')]);
+  };
+  el.querySelectorAll('.play').forEach((b) => { b.onclick = () => { stopSpeech(); $('btnTalk').textContent = '■ Stop'; speakLines([...el.querySelectorAll(`.bubble[data-id="${b.dataset.sec}"] .line`)]); }; });
+  const ans = $('whatAns');
+  el.querySelectorAll('#whatIf .chip').forEach((c) => { c.onclick = () => {
+    stopSpeech(); const lines = L.whatIf(c.dataset.k, R, P);
+    ans.hidden = false; ans.innerHTML = `${lines.map((l) => `<p class="line">${l}</p>`).join('')}`;
+    speakLines([...ans.querySelectorAll('.line')]);
+  }; });
+}
+
 const SET_LABEL = { men: "Men's cuts", women: "Women's cuts" };
 
 function renderLook(R, el) {
@@ -386,7 +487,7 @@ function renderLook(R, el) {
     <div class="card"><h3>In one line</h3><p>${summary}</p></div>
     <div class="card"><dl class="kv">
       <dt>Face shape</dt><dd>${R.face.name} · ${R.face.jawStrength} jaw</dd>
-      <dt>Colour season</dt><dd>${R.season.name}${R.season.info.lean ? ` (neutral, leaning ${R.season.info.lean})` : ''}</dd>
+      <dt>Colour season</dt><dd>${R.season.name}${R.season.info.tentative ? ' (close call)' : ''}${R.season.info.lean ? ` (neutral, leaning ${R.season.info.lean})` : ''}</dd>
       <dt>Hair</dt><dd>${R.hair.map((h) => h.do[0][0]).join(' / ')}</dd>
       ${R.beard && R.beard.show ? `<dt>Facial hair</dt><dd>${R.beard.do[0][0]}</dd>` : ''}
       <dt>Glasses</dt><dd>${glass}</dd>
@@ -397,14 +498,16 @@ function renderLook(R, el) {
     <div class="card"><h3>${R.face.name} face</h3><p class="muted">${R.face.blurb}</p></div>
     <button class="btn secondary" id="btnEdit">Edit my details</button>
     <button class="btn secondary" id="btnRescan">Redo the face scan</button>
+    <button class="btn secondary" id="btnClear">Finish and clear my data</button>
     ${DISCLAIMER}`;
   if (S.photo) { const c = $('lookThumb'); drawCrop(c.getContext('2d'), 184, 232, S.photo, S.lm, 1.9); }
   $('btnEdit').onclick = () => { S.step = 1; showScreen('wizard'); renderStep(); };
+  $('btnClear').onclick = () => { if (confirm('Clear your results and photo from this device?')) resetAll(); };
   $('btnRescan').onclick = () => { S.step = 2; S.lm = null; S.photo = null; S.manual = false; showScreen('wizard'); renderStep(); };
 }
 
 function renderHair(R, el) {
-  const hairCards = R.hair.map((h) => `<div class="card"><h3>${R.hair.length > 1 ? SET_LABEL[h.set] : 'Best haircuts for you'}</h3>${rec(h.do)}<p class="avoid">${h.avoid.join(' ')}</p></div>`).join('');
+  const hairCards = !R.hair.length ? `<div class="card"><h3>Shaved or bald</h3><p>A clean shave is a strong look. Let your facial hair, glasses, colours and fit do the styling work.</p></div>` : R.hair.map((h) => `<div class="card"><h3>${R.hair.length > 1 ? SET_LABEL[h.set] : 'Best haircuts for you'}</h3>${rec(h.do)}<p class="avoid">${h.avoid.join(' ')}</p></div>`).join('');
   const notes = [R.textureNote, R.densityNote].filter(Boolean).map((n) => `<p>${n}</p>`).join('');
   const b = R.beard;
   const beard = !b ? '' : b.show
@@ -419,7 +522,7 @@ function renderColors(R, el) {
   const grid = (arr) => `<div class="pal-grid">${arr.map((c) => `<figure><i style="background:${c.h}"></i>${c.n}</figure>`).join('')}</div>`;
   const i = R.season.info;
   const contrast = { high: 'Your colouring has strong contrast, so pair light with dark (white shirt, dark trousers) and choose bold, clear colours.', medium: 'Medium contrast: most combinations work, with a moderate difference between top and bottom.', low: 'Your colouring is soft and low-contrast, so tonal outfits (similar shades together) look the most harmonious on you.' }[i.contrastLevel];
-  el.innerHTML = `<h2>${R.season.name}</h2><p class="muted">${R.season.blurb}</p>
+  el.innerHTML = `<h2>${R.season.name}</h2><p class="muted">${R.season.blurb}</p>${i.tentative ? `<div class="note">Close call: you could also be ${i.alternatives.join(' or ')}. Check it in daylight and adjust your skin, hair or eye colour in Edit my details.</div>` : ''}
     <h3 class="section-title">Your best colours</h3><div class="card">${grid(R.season.best)}</div>
     <h3 class="section-title">Your neutrals</h3><div class="card">${grid(R.season.neutrals)}<p class="muted small" style="margin-top:10px">Build the base of your wardrobe (trousers, coats, shoes, bags) from these.</p></div>
     <h3 class="section-title">Use with care near the face</h3><div class="card">${grid(R.season.avoid)}</div>
@@ -446,7 +549,6 @@ function renderOutfits(R, el) {
 
 /* ---------- Try-on ---------- */
 const FRAME_COLORS = [['black', 'Black', '#16161a'], ['tortoise', 'Tortoise', '#7a4b25'], ['brown', 'Brown', '#4b2f22'], ['gold', 'Gold', '#c9a24b'], ['silver', 'Silver', '#b8bcc4'], ['navy', 'Navy', '#1d2b4f']];
-const tryState = { style: null, frame: null, custom: null };
 function renderTryOn(R, el) {
   if (!S.photo || !S.lm) {
     el.innerHTML = `<h2>Try-on</h2><div class="card"><p>Try glasses and test colours against your own face. This needs a photo, and we never keep photos between visits.</p><button class="btn primary" id="btnAddPhoto">Scan my face</button></div>`;
@@ -463,8 +565,8 @@ function renderTryOn(R, el) {
     <div class="chips" id="tStyle"></div>
     <label class="field-label">Frame colour</label><div class="swatches" id="tFrame"></div>
     <p class="muted small" id="glassNote"></p>
-    <h3 class="section-title">Colour drape</h3>
-    <p class="muted small">Stylists hold colours under your chin: the right ones brighten your skin and eyes; the wrong ones make you look tired. Pick any colour to test.</p>
+    <h3 class="section-title">Your outfits on you</h3>
+    <p class="muted small">Your recommended tops held up to your own face, the way stylists drape fabric under your chin: the right ones brighten your skin and eyes; the wrong ones make you look tired. Pick any colour to test.</p>
     <div class="drape-strip" id="drape"></div>
     <div class="colour-input"><input type="color" id="customColor" value="${tryState.custom}" aria-label="Pick a colour to test"><span class="muted small">Pick any colour (a shirt, a tie…)</span></div>
     <div class="verdict" id="verdict"></div>${DISCLAIMER}`;
@@ -477,13 +579,17 @@ function renderTryOn(R, el) {
   drawAll();
 }
 
+function rrect(g, x, y, w, h, r) {
+  if (g.roundRect) { g.roundRect(x, y, w, h, r); return; }
+  g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
 function glassPath(g, style, a, b) {
   g.beginPath();
   switch (style) {
     case 'round': g.ellipse(0, 0, a, a * 0.98, 0, 0, 7); break;
     case 'oval': g.ellipse(0, 0, a, b * 0.85, 0, 0, 7); break;
-    case 'square': g.roundRect(-a, -a * 0.88, 2 * a, 1.76 * a, a * 0.18); break;
-    case 'rectangle': g.roundRect(-a, -b * 0.72, 2 * a, b * 1.44, b * 0.2); break;
+    case 'square': rrect(g, -a, -a * 0.88, 2 * a, 1.76 * a, a * 0.18); break;
+    case 'rectangle': rrect(g, -a, -b * 0.72, 2 * a, b * 1.44, b * 0.2); break;
     case 'aviator':
       g.moveTo(-a, -b * 0.55); g.quadraticCurveTo(0, -b * 1.25, a, -b * 0.55);
       g.bezierCurveTo(a * 1.02, b * 0.7, a * 0.35, b * 1.15, 0, b * 1.15); g.bezierCurveTo(-a * 0.35, b * 1.15, -a * 1.02, b * 0.7, -a, -b * 0.55); g.closePath(); break;
@@ -516,7 +622,8 @@ function drawGlassesCanvas() {
 }
 function drawDrape(R) {
   const strip = $('drape'); if (!strip) return;
-  const items = [...R.season.best.slice(0, 3).map((c) => ({ ...c, tag: 'Your colour' })), { ...R.season.avoid[0], tag: 'Use with care' }, { n: 'Your pick', h: tryState.custom, tag: 'Test colour' }];
+  const tops = R.outfits.map((o) => ({ ...o.pieces[0].color, tag: `${o.occasion} top` }));
+  const items = [...tops, { ...R.season.avoid[0], tag: 'Use with care' }, { n: 'Your pick', h: tryState.custom, tag: 'Test colour' }];
   strip.innerHTML = '';
   for (const it of items) {
     const f = document.createElement('figure'); const c = document.createElement('canvas'); c.width = 236; c.height = 296; const g = c.getContext('2d');

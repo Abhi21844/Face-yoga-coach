@@ -107,10 +107,10 @@ export const HAIR_DENSITY = {
 };
 
 export const HAIR_COLOR_BY_FAMILY = {
-  spring: 'Warm, golden tones lift you: honey, golden brown or strawberry-blond highlights. Avoid ashy or blue-black shades.',
-  summer: 'Cool, soft tones suit you: ash brown, soft taupe or cool blond. Avoid brassy gold or orange-red.',
-  autumn: 'Rich, warm tones flatter you: chestnut, copper, caramel or warm espresso. Avoid ashy, icy tones.',
-  winter: 'High-contrast, cool depth works: blue-black, deep espresso, or silver as it greys. Avoid warm golden highlights.',
+  spring: 'If you colour your hair, warm golden tones lift you: honey, golden brown or strawberry-blond highlights. Avoid ashy or blue-black shades.',
+  summer: 'If you colour your hair, cool soft tones suit you: ash brown, soft taupe or cool blond. Avoid brassy gold or orange-red.',
+  autumn: 'If you colour your hair, rich warm tones flatter you: chestnut, copper, caramel or warm espresso. Avoid ashy, icy tones.',
+  winter: 'If you colour your hair, high-contrast cool depth works: blue-black or deep espresso. If you go grey, silver suits you; keep it crisp and bright. Avoid warm golden highlights.',
 };
 
 /* ---------- Facial hair (men / mix) ---------- */
@@ -153,7 +153,7 @@ export const BEARD = {
   },
 };
 export const BEARD_JAW = {
-  soft:   'Your jawline is on the softer side, so a well-groomed beard (kept tight along the neck) defines it nicely.',
+  soft:   'A softer jaw gives you flexibility. If you want more structure, a well-groomed beard kept tight along the neck defines it nicely.',
   medium: 'Your jaw is well-defined; choose a beard for style rather than structure.',
   strong: 'You have a strong jawline. Stubble or a clean shave shows it off; a big beard hides your best feature.',
 };
@@ -272,8 +272,8 @@ export const ARCHETYPES = {
     fabrics: 'Oxford cotton, fine wool, structured cotton', fit: 'tailored and clean',
     metalStyle: 'Understated: a slim watch and a simple chain or studs.',
     everyday: {
-      men:   { top: 'Oxford shirt, sleeves rolled', bottom: 'Chinos', layer: 'Navy knit or unstructured blazer', shoes: 'Leather loafers or minimal white leather sneakers' },
-      women: { top: 'Crisp cotton shirt or fine knit', bottom: 'Straight-leg trousers', layer: 'Camel trench or tailored blazer', shoes: 'Loafers or ballet flats' },
+      men:   { top: 'Oxford shirt with the sleeves rolled', bottom: 'Chinos', layer: 'Fine knit or unstructured blazer', shoes: 'Leather loafers or minimal leather sneakers' },
+      women: { top: 'Crisp cotton shirt or fine knit', bottom: 'Straight-leg trousers', layer: 'Trench coat or tailored blazer', shoes: 'Loafers or ballet flats' },
       mix:   { top: 'Crisp shirt or fine knit', bottom: 'Chinos or straight trousers', layer: 'Blazer or trench', shoes: 'Loafers or clean leather sneakers' },
     },
     accessories: { watch: 'Slim dress watch on a leather strap', bag: 'Structured leather tote or briefcase', belt: 'Plain leather belt matching your shoes', jewelry: 'Small gold or silver studs, a thin chain', scarf: 'Fine wool scarf in a solid colour' },
@@ -283,7 +283,7 @@ export const ARCHETYPES = {
     fabrics: 'Heavyweight cotton, merino, crisp poplin', fit: 'relaxed-tailored with clean lines',
     metalStyle: 'Few pieces, simple shapes.',
     everyday: {
-      men:   { top: 'Heavyweight crew-neck tee or fine merino', bottom: 'Straight, dark trousers or raw denim', layer: 'Clean-lined overcoat or bomber', shoes: 'Minimal white leather sneakers' },
+      men:   { top: 'Heavyweight crew-neck tee or fine merino', bottom: 'Straight trousers or clean denim', layer: 'Clean-lined overcoat or bomber', shoes: 'Minimal leather sneakers' },
       women: { top: 'Fitted rib knit or heavyweight tee', bottom: 'Wide-leg trousers or straight jeans', layer: 'Long single-breasted coat', shoes: 'Minimal sneakers or sleek flats' },
       mix:   { top: 'Heavyweight tee or fine knit', bottom: 'Straight trousers', layer: 'Clean-lined coat', shoes: 'Minimal sneakers' },
     },
@@ -305,9 +305,9 @@ export const ARCHETYPES = {
     fabrics: 'Statement textures: leather, satin, bold knits', fit: 'sharp and slightly dramatic',
     metalStyle: 'Statement pieces: chunky chains, bold watches or earrings.',
     everyday: {
-      men:   { top: 'Fitted knit polo or bold-colour tee', bottom: 'Slim tailored trousers or black denim', layer: 'Leather jacket or sharp bomber', shoes: 'Statement sneakers or Chelsea boots' },
+      men:   { top: 'Fitted knit polo or bold-colour tee', bottom: 'Slim tailored trousers or sleek denim', layer: 'Leather jacket or sharp bomber', shoes: 'Statement sneakers or Chelsea boots' },
       women: { top: 'Bold-colour knit or sleek bodysuit', bottom: 'Leather-look trousers or high-waisted denim', layer: 'Statement coat or leather jacket', shoes: 'Chunky boots or sleek heels' },
-      mix:   { top: 'Bold-colour knit or tee', bottom: 'Slim trousers or black denim', layer: 'Leather jacket', shoes: 'Statement sneakers or boots' },
+      mix:   { top: 'Bold-colour knit or tee', bottom: 'Slim trousers or sleek denim', layer: 'Leather jacket', shoes: 'Statement sneakers or boots' },
     },
     accessories: { watch: 'Large statement watch or a bold bracelet', bag: 'Sculptural bag in a bright or metallic finish', belt: 'Wide statement belt', jewelry: 'Chunky chain, bold earrings or stacked rings', scarf: 'Oversized scarf in a strong colour' },
   },
@@ -317,7 +317,7 @@ export const ARCHETYPES = {
     metalStyle: 'Casual and friendly: leather cuffs, simple pendants.',
     everyday: {
       men:   { top: 'Soft henley or linen shirt', bottom: 'Relaxed-fit jeans or chinos', layer: 'Denim or cotton overshirt', shoes: 'Canvas sneakers or suede desert boots' },
-      women: { top: 'Soft knit or linen shirt', bottom: 'Relaxed straight jeans or soft trousers', layer: 'Denim jacket or oversized cardigan', shoes: 'White sneakers or casual loafers' },
+      women: { top: 'Soft knit or linen shirt', bottom: 'Relaxed straight jeans or soft trousers', layer: 'Denim jacket or oversized cardigan', shoes: 'Clean sneakers or casual loafers' },
       mix:   { top: 'Soft henley or linen shirt', bottom: 'Relaxed jeans', layer: 'Denim or cotton overshirt', shoes: 'Canvas sneakers' },
     },
     accessories: { watch: 'Casual field watch on a canvas or NATO strap', bag: 'Canvas tote or soft backpack', belt: 'Woven or canvas belt', jewelry: 'Leather or woven bracelet, small pendant', scarf: 'Soft cotton scarf' },
@@ -327,9 +327,9 @@ export const ARCHETYPES = {
     fabrics: 'Flannel, denim, waxed cotton, wool', fit: 'sturdy and slightly relaxed',
     metalStyle: 'Matte, functional pieces: steel, bronze, leather.',
     everyday: {
-      men:   { top: 'Flannel or chamois overshirt', bottom: 'Dark denim or utility chinos', layer: 'Waxed jacket or field coat', shoes: 'Leather boots' },
-      women: { top: 'Chunky knit or flannel shirt', bottom: 'Dark denim or utility trousers', layer: 'Waxed jacket or shearling-lined coat', shoes: 'Leather boots' },
-      mix:   { top: 'Flannel or chunky knit', bottom: 'Dark denim', layer: 'Waxed or field jacket', shoes: 'Leather boots' },
+      men:   { top: 'Flannel or chamois overshirt', bottom: 'Denim or utility chinos', layer: 'Waxed jacket or field coat', shoes: 'Leather boots' },
+      women: { top: 'Chunky knit or flannel shirt', bottom: 'Denim or utility trousers', layer: 'Waxed jacket or shearling-lined coat', shoes: 'Leather boots' },
+      mix:   { top: 'Flannel or chunky knit', bottom: 'Denim', layer: 'Waxed or field jacket', shoes: 'Leather boots' },
     },
     accessories: { watch: 'Rugged field or dive watch', bag: 'Waxed canvas or leather backpack', belt: 'Thick leather belt with a matte buckle', jewelry: 'Leather cord bracelet, matte steel or bronze ring', scarf: 'Wool or flannel scarf' },
   },
@@ -400,4 +400,52 @@ export const PROPORTION_NOTES = {
   longLegs:  'Your legs are long relative to your torso. Mid-rise trousers, tucked-in tops and cropped jackets show off your balance; avoid very high-rise bottoms.',
   longTorso: 'Your torso is long relative to your legs. High-rise trousers, tucked tops, cropped jackets and shoes that match your trousers lengthen your legs.',
   balanced:  'Your torso and legs are well balanced, so most rises and jacket lengths will work. Fit matters more than cut.',
+};
+
+/* ---------- "What if I..." answers ---------- */
+export const an = (w) => (/^[aeiou]/i.test(w) ? 'an ' : 'a ') + w;
+export const WHATIF = {
+  beardFull: { label: 'A fuller beard', intro: (f) => `A fuller beard on ${an(f)} face:`,
+    oval: 'Works well. Keep the sides medium and the neckline sharp.', round: 'Works if you keep the sides short and the chin longer. That lengthens the face. Avoid wide fullness at the cheeks.',
+    square: 'Possible, but it can add boxiness. Keep it short and tight, or go for stubble instead.', oblong: 'Keep it fuller at the cheeks and shorter on the chin, so it does not lengthen your face further.',
+    heart: 'One of the best choices for you. It builds fullness along the jaw to balance a narrower chin.', diamond: 'A good choice. Fill the jaw so it matches your cheekbones, and keep the cheeks neat.' },
+  beardLong: { label: 'A long beard', intro: (f) => `A long beard on ${an(f)} face:`,
+    oval: 'Works with almost any length. Taper it, and keep a defined neckline about a hand-width above your Adam\'s apple.',
+    round: 'A good fit if it is tapered and squared or slightly pointed at the chin, with the cheeks kept short. It lengthens the face. Keep your hair swept back, not full at the sides.',
+    square: 'Works if the bottom of the beard is soft and rounded, not a block. A blunt beard with blunt hair makes a helmet effect, so add some wave or texture to your hair.',
+    oblong: 'Go carefully. A long beard with long straight hair doubles the vertical length. Keep the beard full at the cheeks, under three or four centimetres at the chin, rounded not pointed, and add side volume or waves to your hair.',
+    heart: 'One of your best looks. A full chin balances a broader forehead. Keep the hair soft at the sides, and do not pair it with a thin beard.',
+    diamond: 'Make it fullest at the jaw and keep the cheeks tidy. Wear your hair longer at the sides to soften the cheekbones, and avoid slicking it back.',
+    extra: 'A long beard needs care: beard oil, a trim every six to eight weeks, and keep hair and beard at different lengths so one of them stays the focus.' },
+  beardStubble: { label: 'Stubble', intro: (f) => `Stubble on ${an(f)} face:`,
+    oval: 'A safe, sharp choice. It adds a little edge without changing your balance.', round: 'It adds some definition. Keep it a touch longer on the chin and shave the cheek line cleanly.',
+    square: 'Excellent. Heavy stubble shows off your jaw without adding bulk.', oblong: 'Fine, but keep it even. Avoid a long, pointed chin.',
+    heart: 'Helpful. Keep it even along the jaw to add some weight at the chin.', diamond: 'Good. Keep it even across the jaw so the cheekbones do not dominate.' },
+  cleanShaven: { label: 'Clean-shaven', intro: (f) => `Clean-shaven on ${an(f)} face:`,
+    oval: 'Looks sharp and balanced.', round: 'Fine, but you lose the definition a beard adds. Pair it with a haircut that has height.',
+    square: 'Great. A clean shave shows off your strong jaw.', oblong: 'Fine. Pair it with a fringe or side volume to balance the length.',
+    heart: 'Okay, but your chin will look narrower. Add some volume at the sides of your hair.', diamond: 'Okay. Add a fringe so the forehead looks wider.' },
+  hairShort: { label: 'Short hair', intro: (f) => `Short hair on ${an(f)} face:`,
+    oval: 'Suits you. Almost any short cut works.', round: 'Go short on the sides with height on top. Avoid a uniform buzz that emphasises roundness.',
+    square: 'A short textured crop looks strong. A buzz cut shows off the jaw if you like a sharp look.', oblong: 'Short sides can lengthen the face, so keep a fringe or some volume at the sides.',
+    heart: 'Keep some length at the sides or a fringe. Very short can emphasise a narrow chin.', diamond: 'A short crop works well with a fringe or texture at the front to add width at the forehead.' },
+  hairLong: { label: 'Longer hair', intro: (f) => `Longer hair on ${an(f)} face:`,
+    oval: 'Suits you. Layers keep it balanced.', round: 'Long layers past the chin lengthen the face. Avoid fullness at the cheeks.',
+    square: 'Soft waves and layers soften the jaw.', oblong: 'Keep volume at the sides and avoid flat, very long hair, which pulls the face down.',
+    heart: 'Layers that start at the chin add weight where you need it.', diamond: 'Keep it fuller at the jaw and forehead, and tuck it behind the ears to show your cheekbones.',
+    men: {
+      oval: 'Suits you. Shoulder length with a little wave looks relaxed and masculine. Keep the ends healthy.',
+      round: 'Swept back or tied up so there is height on top and the sides stay slim. Avoid fullness at the cheeks.',
+      square: 'A great match. Some wave or texture softens the jaw. Avoid a blunt, one-length cut.',
+      oblong: 'Add waves or volume at the sides and use a side part or fringe. Very long, flat, straight hair drags the face down.',
+      heart: 'Good for you. Layers that sit at the jaw add weight at the chin. Keep the top from being too heavy.',
+      diamond: 'Wear it long at the sides, over the ears, to soften the cheekbones. Avoid slicking it straight back.' } },
+};
+
+/* Men with thinning or receding hair: shorter, textured cuts look fuller than length. */
+export const HAIR_THINNING_MEN = {
+  do: [['Short textured crop', 'Short, messy texture on top looks thicker than length does.'],
+       ['Close-cropped sides with a forward-swept top', 'Brings the eye away from the hairline.'],
+       ['Buzz cut or a clean shave', 'A confident, low-maintenance option that many men find suits them best.']],
+  avoid: ['Combing long strands across the thin area, and tall quiffs or pompadours that need a lot of density.'],
 };
