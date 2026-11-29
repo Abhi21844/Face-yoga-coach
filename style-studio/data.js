@@ -449,3 +449,22 @@ export const HAIR_THINNING_MEN = {
        ['Buzz cut or a clean shave', 'A confident, low-maintenance option that many men find suits them best.']],
   avoid: ['Combing long strands across the thin area, and tall quiffs or pompadours that need a lot of density.'],
 };
+
+/* ---------- Consultation (what Alex asks you) ---------- */
+export const OCCASIONS = [['everyday', 'Everyday life'], ['work', 'Work and meetings'], ['events', 'Events and weddings'], ['dating', 'Dates and nights out'], ['refresh', 'A full image refresh']];
+export const GOALS = [['hair', 'My hair'], ['beard', 'Beard and grooming'], ['skin', 'Skin and face'], ['wardrobe', 'Wardrobe and colours'], ['confidence', 'Overall confidence']];
+export const AVOIDS = [['bold', 'Loud colours'], ['fitted', 'Tight or fitted clothes'], ['formal', 'Very formal looks'], ['highmaint', 'High-maintenance styling']];
+export const BUDGETS = [['low', 'Keep it affordable'], ['mid', 'Mid-range'], ['high', 'Invest in quality']];
+export const BUDGET_ADVICE = {
+  low: 'Spend on what is seen most: one great-fitting pair of shoes and a good haircut. Buy basics (tees, knitwear) cheap, in your palette colours, and have one key piece tailored. Cheap clothes look expensive when they fit well.',
+  mid: 'Invest in a well-cut jacket or coat and good shoes, which you wear most. Buy mid-range basics in your palette colours, and add one or two statement pieces each season.',
+  high: 'Invest in tailoring and quality fabrics (wool, cotton, leather), starting with outerwear, shoes and a watch. A smaller wardrobe of excellent pieces in your palette colours beats a large one.',
+};
+export const FACE_STRENGTH = {
+  oval: 'Versatile, balanced oval proportions that suit almost any style',
+  round: 'Soft, youthful features that photograph warmly',
+  square: 'A strong, structured face that carries sharp, confident styling',
+  oblong: 'Elegant length that suits refined, classic styling',
+  heart: 'Striking cheekbones and an expressive upper face',
+  diamond: 'Distinctive, high cheekbones that give your face character',
+};

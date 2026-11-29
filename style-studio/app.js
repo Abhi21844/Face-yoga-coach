@@ -1,5 +1,5 @@
 import * as L from './logic.js';
-import { WHATIF } from './data.js';
+import { WHATIF, OCCASIONS, GOALS, AVOIDS, BUDGETS } from './data.js';
 import { HAIR_TEXTURE, HAIR_DENSITY, BEARD_GROWTH, BUILD, FACE_SHAPES, HAIR_COLORS, EYE_COLORS, QUIZ, SETTINGS, SEASONS, GLASSES_STYLES } from './data.js';
 
 const MP_VERSION = '0.10.14';
@@ -14,6 +14,7 @@ const DEMO = new URLSearchParams(location.search).get('demo');
 const KEY = 'ss.profile.v1';
 const fresh = () => ({
   done: false, presentation: 'men', texture: 'straight', density: 'full', growth: 'medium', build: 'average', unit: 'cm', heightCm: null,
+  consult: { occasion: 'everyday', goals: [], budget: 'mid', avoid: [] },
   face: null, colors: null, quiz: { answers: [null, null, null, null], setting: null }, body: null, proportion: null,
 });
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } }, del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } } };
@@ -26,6 +27,8 @@ function sane(p) {
   const faceOk = p.face && FACE_SHAPES[p.face.shape] && ['soft', 'medium', 'strong'].includes(p.face.jawStrength);
   const c = p.colors, colOk = c && c.skinLab && [c.skinLab.L, c.skinLab.a, c.skinLab.b].every(Number.isFinite) && ['cool', 'neutral', 'warm'].includes(c.undertone) && HAIR_COLORS.some((h) => h.id === c.hair) && EYE_COLORS.some((e) => e.id === c.eye);
   const out = { ...fresh(), ...p };
+  const cs = p.consult;
+  out.consult = cs && typeof cs === 'object' ? { occasion: OCCASIONS.some((o) => o[0] === cs.occasion) ? cs.occasion : 'everyday', goals: Array.isArray(cs.goals) ? cs.goals.filter((g) => GOALS.some((x) => x[0] === g)) : [], budget: BUDGETS.some((b) => b[0] === cs.budget) ? cs.budget : 'mid', avoid: Array.isArray(cs.avoid) ? cs.avoid.filter((v) => AVOIDS.some((x) => x[0] === v)) : [] } : fresh().consult;
   if (!faceOk || !colOk) { out.face = null; out.colors = null; out.done = false; }
   if (!HAIR_TEXTURE[out.texture]) out.texture = 'straight';
   if (!HAIR_DENSITY[out.density]) out.density = 'full';
@@ -38,7 +41,7 @@ const save = () => { if (!KIOSK) store.set(KEY, JSON.stringify(P)); };
 
 // Session-only state (photo stays in memory)
 const tryState = { style: null, frame: null, custom: null };
-const S = { step: 1, photo: null, lm: null, manual: false, detected: null, warning: '', tab: 'look', R: null };
+const S = { autoplay: false, step: 1, photo: null, lm: null, manual: false, detected: null, warning: '', tab: 'look', R: null };
 
 /* ---------- Helpers ---------- */
 function chipGroup(el, options, value, onPick) {
@@ -48,6 +51,15 @@ function chipGroup(el, options, value, onPick) {
     b.type = 'button'; b.className = 'chip'; b.textContent = label;
     b.setAttribute('aria-pressed', String(val === value));
     b.onclick = () => { onPick(val); chipGroup(el, options, val, onPick); };
+    el.append(b);
+  }
+}
+function multiChips(el, options, values, onChange) {
+  el.innerHTML = '';
+  for (const [val, label] of options) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.textContent = label;
+    b.setAttribute('aria-pressed', String(values.includes(val)));
+    b.onclick = () => { const i = values.indexOf(val); if (i >= 0) values.splice(i, 1); else values.push(val); onChange(values); b.setAttribute('aria-pressed', String(values.includes(val))); };
     el.append(b);
   }
 }
@@ -136,11 +148,15 @@ $('btnBack').onclick = () => { stopCamera(); S.step = Math.max(1, S.step - 1); r
 $('btnNext').onclick = () => {
   stopCamera();
   if (S.step < STEPS) { S.step++; renderStep(); return; }
-  P.done = true; save(); showResults('stylist');
+  P.done = true; save(); S.autoplay = true; showResults('stylist');
 };
 
 /* Step 1 */
 function renderStep1() {
+  chipGroup($('cOccasion'), OCCASIONS, P.consult.occasion, (v) => { P.consult.occasion = v; save(); });
+  multiChips($('cGoals'), GOALS, P.consult.goals, () => save());
+  chipGroup($('cBudget'), BUDGETS, P.consult.budget, (v) => { P.consult.budget = v; save(); });
+  multiChips($('cAvoid'), AVOIDS, P.consult.avoid, () => save());
   chipGroup($('cPresentation'), [['men', "Men's style"], ['women', "Women's style"], ['mix', 'A mix of both']], P.presentation, (v) => { P.presentation = v; save(); renderStep1(); });
   chipGroup($('cTexture'), Object.entries(HAIR_TEXTURE).map(([k, v]) => [k, v.name]), P.texture, (v) => { P.texture = v; save(); });
   chipGroup($('cDensity'), Object.entries(HAIR_DENSITY).map(([k, v]) => [k, v.name]), P.density, (v) => { P.density = v; save(); });
@@ -424,7 +440,7 @@ function pickVoice() {
     || vs.find((v) => /Daniel|Google UK English Male|Aaron|Rishi|Alex|Fred/i.test(v.name))
     || vs.find((v) => /^en-(IN|GB)/i.test(v.lang)) || vs[0] || null;
 }
-function stopSpeech() { speakToken++; if (synth) synth.cancel(); document.querySelectorAll('.line.speaking').forEach((e) => e.classList.remove('speaking')); const b = $('btnTalk'); if (b) b.textContent = '▶ Listen to my style review'; }
+function stopSpeech() { speakToken++; if (synth) synth.cancel(); document.querySelectorAll('.line.speaking').forEach((e) => e.classList.remove('speaking')); const b = $('btnTalk'); if (b) b.textContent = '▶ Hear Alex\'s verdict'; }
 // Speak a list of DOM line elements one after another, highlighting each.
 function speakLines(els) {
   if (!synth) return;
@@ -434,26 +450,33 @@ function speakLines(els) {
     document.querySelectorAll('.line.speaking').forEach((e) => e.classList.remove('speaking'));
     if (i >= els.length) { stopSpeech(); return; }
     const el = els[i++]; el.classList.add('speaking'); el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    const u = new SpeechSynthesisUtterance(el.textContent); const v = pickVoice(); if (v) { u.voice = v; u.lang = v.lang; } u.rate = rate;
+    const u = new SpeechSynthesisUtterance(el.dataset.say || el.textContent); const v = pickVoice(); if (v) { u.voice = v; u.lang = v.lang; } u.rate = rate;
     u.onend = next; u.onerror = next; synth.speak(u);
   };
   next();
 }
 function renderStylist(R, el) {
-  const sections = S.script;
-  const bubbles = sections.map((s) => `<div class="bubble" data-id="${s.id}"><div class="bub-head"><b>${s.title}</b>${synth ? `<button class="mini play" data-sec="${s.id}" aria-label="Play ${s.title}">▶</button>` : ''}</div>${s.lines.map((l) => `<p class="line">${l}</p>`).join('')}</div>`).join('');
+  const V = L.verdict(R, P), vs = S.script.find((s) => s.id === 'verdict').lines, vl = vs.length;
+  const bubble = (s) => `<div class="bubble" data-id="${s.id}"><div class="bub-head"><b>${s.title}</b>${synth ? `<button class="mini play" data-sec="${s.id}" aria-label="Play ${s.title}">▶</button>` : ''}</div>${s.lines.map((l) => `<p class="line">${l}</p>`).join('')}</div>`;
+  const intro = S.script.find((s) => s.id === 'intro'), rest = S.script.filter((s) => s.id !== 'intro' && s.id !== 'verdict');
+  const verdictCard = `<div class="card verdict-card" data-id="verdict">
+    <div class="vc-top">${S.photo ? '<canvas id="vThumb" width="184" height="232"></canvas>' : ''}<div><p class="eyebrow">How you look</p><h3 class="line" data-say="${vs[0].replace(/"/g, '&quot;')}">${V.headline}</h3></div></div>
+    <p class="label">What is working</p><ul class="check line" data-say="${vs[1].replace(/"/g, '&quot;')}">${V.strengths.map((x) => `<li>${cap(x)}</li>`).join('')}</ul>
+    <p class="label">What I would work on first</p><ol class="num-list line" data-say="${vs[2].replace(/"/g, '&quot;')}">${V.priorities.map((x) => `<li>${x}</li>`).join('')}</ol>
+    ${vl === 5 ? `<p class="line">${vs[3]}</p>` : ''}
+    <div class="note line" data-say="${vs[vl - 1].replace(/"/g, '&quot;')}"><b>The best version of you:</b> ${V.best}.</div></div>`;
   const whatKinds = ['beardLong', 'beardFull', 'beardStubble', 'cleanShaven', 'hairShort', 'hairLong'].filter((k) => P.presentation !== 'women' || k.startsWith('hair'));
-  el.innerHTML = `<h2>Your stylist</h2>
-    <div class="card stylist-card"><div class="avatar">${L.STYLIST_NAME[0]}</div><div><b>${L.STYLIST_NAME}</b><p class="muted small">Personal stylist · speaks to you, on this device only</p></div></div>
-    ${synth ? `<button class="btn big primary" id="btnTalk">▶ Listen to my style review</button>
+  el.innerHTML = `<div class="stylist-head"><div class="avatar">${L.STYLIST_NAME[0]}</div><div><b>${L.STYLIST_NAME}</b><p class="muted small">Your personal stylist · speaks to you on this device only</p></div></div>
+    ${synth ? `<button class="btn big gold" id="btnTalk">▶ Hear Alex's verdict</button>
     <div class="inline wrap" style="margin-bottom:12px"><select id="voiceSel" aria-label="Voice"></select><div class="chips tight" id="rateChips"></div></div>`
-      : '<div class="note">Spoken audio is not supported in this browser. You can still read the review below.</div>'}
-    ${bubbles}
+      : '<div class="note">Spoken audio is not supported in this browser. You can still read everything below.</div>'}
+    <div id="seq">${bubble(intro)}${verdictCard}${rest.map(bubble).join('')}</div>
     <h3 class="section-title">Ask ${L.STYLIST_NAME}: what if I…</h3>
     <div class="chips" id="whatIf">${whatKinds.map((k) => `<button class="chip" data-k="${k}">${WHATIF[k].label}</button>`).join('')}</div>
     <div class="bubble" id="whatAns" hidden></div>
-    <div class="note">Realistic photo previews (you with a bigger beard or shorter hair) need an AI image service and are not switched on yet. ${L.STYLIST_NAME} describes how each change would look on your face shape.</div>
+    <div class="note">Want to <b>see</b> it on your own face? Open the <b>See me</b> tab for realistic previews.</div>
     ${P.obs ? '<p class="muted small">Eye, skin and symmetry comments come from your photo and are cosmetic observations, not medical advice. Lighting and phone beauty filters can change them, so retake in daylight if something looks off.</p>' : ''}${DISCLAIMER}`;
+  if (S.photo) drawCrop($('vThumb').getContext('2d'), 184, 232, S.photo, S.lm, 1.9);
   if (!synth) return;
   const sel = $('voiceSel');
   const fill = () => { const vs = enVoices(); const cur = pickVoice(); sel.innerHTML = vs.map((v) => `<option value="${v.name}" ${cur && v.name === cur.name ? 'selected' : ''}>${v.name}</option>`).join('') || '<option>Default voice</option>'; };
@@ -462,9 +485,10 @@ function renderStylist(R, el) {
   chipGroup($('rateChips'), [['0.9', 'Slow'], ['1', 'Normal'], ['1.15', 'Fast']], String(rate), (v) => { rate = parseFloat(v); store.set('ss.rate', v); });
   $('btnTalk').onclick = () => {
     if ($('btnTalk').textContent.startsWith('■')) { stopSpeech(); return; }
-    $('btnTalk').textContent = '■ Stop'; speakLines([...el.querySelectorAll('.bubble:not(#whatAns) .line')]);
+    $('btnTalk').textContent = '■ Stop'; speakLines([...el.querySelectorAll('#seq .line')]);
   };
-  el.querySelectorAll('.play').forEach((b) => { b.onclick = () => { stopSpeech(); $('btnTalk').textContent = '■ Stop'; speakLines([...el.querySelectorAll(`.bubble[data-id="${b.dataset.sec}"] .line`)]); }; });
+  el.querySelectorAll('.play').forEach((b) => { b.onclick = () => { stopSpeech(); $('btnTalk').textContent = '■ Stop'; speakLines([...el.querySelectorAll(`#seq [data-id="${b.dataset.sec}"] .line`)]); }; });
+  if (S.autoplay) { S.autoplay = false; try { $('btnTalk').click(); } catch { /* the browser may block it until a tap */ } }
   const ans = $('whatAns');
   el.querySelectorAll('#whatIf .chip').forEach((c) => { c.onclick = () => {
     stopSpeech(); const lines = L.whatIf(c.dataset.k, R, P);
@@ -544,14 +568,15 @@ function renderOutfits(R, el) {
     ? `<h3 class="section-title">Fit &amp; your body</h3><div class="card"><p class="eyebrow">${bo.name}</p><p class="muted">${bo.blurb}</p>${rec([['Go for', bo.do.join('. ')], ['Skip', bo.avoid.join('. ')]])}<p>${bo.build}</p>${bo.height ? `<p>${bo.height}</p>` : ''}${bo.proportion ? `<p>${bo.proportion}</p>` : ''}</div>`
     : `<h3 class="section-title">Fit</h3><div class="card"><p>${fb.build}</p>${fb.height ? `<p>${fb.height}</p>` : ''}${fb.proportion ? `<p>${fb.proportion}</p>` : ''}<p class="muted small">Add your chest/bust, waist and hip measurements (Edit my details, step 5) for body-shape advice.</p></div>`;
   el.innerHTML = `<h2>Outfits &amp; accessories</h2><p class="muted">${R.personality.primary.name} style in your ${R.season.name} colours. Fabrics to look for: ${R.personality.primary.fabrics.toLowerCase()}.</p>${out}
-    <h3 class="section-title">Accessories</h3><div class="card">${acc}</div>${bodyHtml}${DISCLAIMER}`;
+    <h3 class="section-title">Accessories</h3><div class="card">${acc}</div>${bodyHtml}
+    ${P.consult && P.consult.budget ? `<h3 class="section-title">Where to spend</h3><div class="card"><p>${L.verdict(R, P).budgetAdvice}</p></div>` : ''}${DISCLAIMER}`;
 }
 
 /* ---------- Try-on ---------- */
 const FRAME_COLORS = [['black', 'Black', '#16161a'], ['tortoise', 'Tortoise', '#7a4b25'], ['brown', 'Brown', '#4b2f22'], ['gold', 'Gold', '#c9a24b'], ['silver', 'Silver', '#b8bcc4'], ['navy', 'Navy', '#1d2b4f']];
 function renderTryOn(R, el) {
   if (!S.photo || !S.lm) {
-    el.innerHTML = `<h2>Try-on</h2><div class="card"><p>Try glasses and test colours against your own face. This needs a photo, and we never keep photos between visits.</p><button class="btn primary" id="btnAddPhoto">Scan my face</button></div>`;
+    el.innerHTML = `<h2>See yourself</h2><div class="card"><p>Try glasses and test colours against your own face. This needs a photo, and we never keep photos between visits.</p><button class="btn primary" id="btnAddPhoto">Scan my face</button></div>`;
     $('btnAddPhoto').onclick = () => { S.step = 2; showScreen('wizard'); renderStep(); };
     return;
   }
@@ -559,7 +584,8 @@ function renderTryOn(R, el) {
   tryState.style = tryState.style || recStyles[0];
   tryState.frame = tryState.frame || (R.season.temp === 'warm' ? 'tortoise' : 'black');
   tryState.custom = tryState.custom || R.season.best[3].h;
-  el.innerHTML = `<h2>Try-on</h2>
+  el.innerHTML = `<h2>See yourself</h2>
+    <div id="previewBox"></div>
     <h3 class="section-title">Glasses</h3>
     <canvas id="glassCanvas" class="tryon-canvas"></canvas>
     <div class="chips" id="tStyle"></div>
@@ -570,6 +596,7 @@ function renderTryOn(R, el) {
     <div class="drape-strip" id="drape"></div>
     <div class="colour-input"><input type="color" id="customColor" value="${tryState.custom}" aria-label="Pick a colour to test"><span class="muted small">Pick any colour (a shirt, a tie…)</span></div>
     <div class="verdict" id="verdict"></div>${DISCLAIMER}`;
+  renderPreview($('previewBox'), R);
   const drawAll = () => { drawGlassesCanvas(); drawDrape(R); };
   const styleOpts = Object.entries(GLASSES_STYLES).map(([k, n]) => [k, (recStyles.includes(k) ? '★ ' : '') + n]);
   chipGroup($('tStyle'), styleOpts, tryState.style, (v) => { tryState.style = v; drawGlassesCanvas(); });
@@ -644,4 +671,78 @@ if (DEMO && new URLSearchParams(location.search).get('go') === 'results') {
   S.step = 2; showScreen('wizard'); renderStep(); $('btnDemo').click();
   P.quiz.answers = [0, 2, 2, 1]; P.quiz.setting = 'smart'; P.body = { chest: 100, waist: 85, hips: 98 }; P.heightCm = 178; P.done = true;
   showResults('look');
+}
+
+/* ---------- Realistic previews (Google image AI, using your own key) ---------- */
+let gKey = KIOSK ? '' : (store.get('ss.gkey') || '');
+let gModel = store.get('ss.gmodel') || 'gemini-2.5-flash-image';
+const pv = { kind: 'beardLong', busy: false, result: null };
+function photoBase64(max = 1024) {
+  const k = Math.min(1, max / Math.max(S.photo.width, S.photo.height));
+  const c = document.createElement('canvas'); c.width = Math.round(S.photo.width * k); c.height = Math.round(S.photo.height * k);
+  c.getContext('2d').drawImage(S.photo, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.9);
+}
+function renderPreview(box, R) {
+  const kinds = L.previewKinds(P);
+  if (!kinds.includes(pv.kind)) pv.kind = kinds[0];
+  const consented = store.get('ss.gconsent') === '1';
+  box.innerHTML = `<div class="card pv-card">
+    <p class="eyebrow">Realistic preview</p>
+    <h3>See the look on your own face</h3>
+    ${gKey ? '' : `<p class="muted">This uses Google's image AI with <b>your own key</b>. It stays on this device. Your photo goes to Google only when you press Generate. It costs a few cents per picture on your Google account.</p>
+      <ol class="muted small"><li>Open <b>aistudio.google.com/apikey</b> and create a key.</li><li>Paste it below and press Save.</li></ol>
+      <div class="inline"><input id="pvKey" type="password" autocomplete="off" placeholder="Paste your Google AI key" aria-label="Google AI key" style="flex:1;width:auto"><button class="btn primary" id="pvSave" style="width:auto;margin:0">Save</button></div>`}
+    ${gKey ? `<div class="chips" id="pvKinds"></div>
+      <input id="pvCustom" type="text" maxlength="200" placeholder="Describe your own idea (for example: wearing a leather jacket)" aria-label="Your own idea" style="width:100%;margin-top:10px" ${pv.kind === 'custom' ? '' : 'hidden'}>
+      <label class="check-row"><input type="checkbox" id="pvConsent" ${consented ? 'checked' : ''}> <span>I agree my photo is sent to Google to create this preview.</span></label>
+      <button class="btn big gold" id="pvGo" ${consented ? '' : 'disabled'}>Generate my preview</button>
+      <p class="muted small" id="pvStatus" role="status" aria-live="polite"></p>
+      <div id="pvResult"></div>
+      <details class="muted small"><summary>Settings</summary>
+        <label class="field-label" for="pvModel">Image model</label><input id="pvModel" type="text" value="${gModel}" style="width:100%">
+        <button class="btn secondary" id="pvForget" style="margin-top:10px">Remove my key from this device</button></details>` : ''}
+  </div>`;
+  if (!gKey) {
+    $('pvSave').onclick = () => { const v = $('pvKey').value.trim(); if (v.length < 20) { $('pvKey').focus(); return; } gKey = v; if (!KIOSK) store.set('ss.gkey', v); renderPreview(box, R); };
+    return;
+  }
+  chipGroup($('pvKinds'), kinds.map((k) => [k, L.PREVIEW_KINDS[k]]), pv.kind, (v) => { pv.kind = v; $('pvCustom').hidden = v !== 'custom'; });
+  $('pvConsent').onchange = (e) => { store.set('ss.gconsent', e.target.checked ? '1' : '0'); $('pvGo').disabled = !e.target.checked || pv.busy; };
+  $('pvModel').onchange = (e) => { const v = e.target.value.trim(); if (/^[a-z0-9._-]+$/i.test(v)) { gModel = v; store.set('ss.gmodel', v); } else e.target.value = gModel; };
+  $('pvForget').onclick = () => { gKey = ''; store.del('ss.gkey'); store.del('ss.gconsent'); pv.result = null; renderPreview(box, R); };
+  $('pvGo').onclick = () => generatePreview(R);
+  if (pv.result) showPreviewResult(R);
+}
+async function generatePreview(R) {
+  if (pv.busy) return;
+  const kind = pv.kind, custom = $('pvCustom') ? $('pvCustom').value : '';
+  if (kind === 'custom' && !custom.trim()) { $('pvStatus').textContent = 'Describe your idea first.'; return; }
+  const prompt = L.previewPrompt(kind, R, P, custom);
+  pv.busy = true; $('pvGo').disabled = true; $('pvStatus').textContent = 'Alex is working on it… this takes 10 to 30 seconds.'; $('pvResult').innerHTML = '<div class="spinner" aria-hidden="true"></div>';
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 90000);
+  try {
+    const before = photoBase64(1024);
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(gModel)}:generateContent`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': gKey }, body: JSON.stringify(L.geminiRequest(prompt, before.split(',')[1])), signal: ctl.signal,
+    });
+    const j = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(L.geminiErrorMessage(res.status, j && j.error && j.error.message));
+    const out = L.parseGeminiImage(j);
+    if (out.error) throw new Error(out.error);
+    pv.result = { kind, before, after: `data:${out.mime};base64,${out.data}` };
+    $('pvStatus').textContent = '';
+    showPreviewResult(R);
+  } catch (e) {
+    $('pvResult').innerHTML = ''; pv.result = null;
+    $('pvStatus').textContent = e.name === 'AbortError' ? 'That took too long. Please try again.' : /Failed to fetch|NetworkError|Load failed/i.test(e.message) ? 'Could not reach Google. Check your internet connection and try again.' : e.message;
+  } finally { clearTimeout(timer); pv.busy = false; if ($('pvGo')) $('pvGo').disabled = store.get('ss.gconsent') !== '1'; }
+}
+function showPreviewResult(R) {
+  const r = pv.result, box = $('pvResult'); if (!r || !box) return;
+  const why = L.whatIf(r.kind, R, P);
+  box.innerHTML = `<div class="ba"><figure><img src="${r.before}" alt="Your photo"><figcaption>Now</figcaption></figure><figure><img id="pvAfter" src="${r.after}" alt="Preview: ${L.PREVIEW_KINDS[r.kind]}"><figcaption>${L.PREVIEW_KINDS[r.kind]}</figcaption></figure></div>
+    <a class="btn secondary" download="style-preview.png" href="${r.after}">Save this picture</a>
+    ${why.length ? `<div class="bubble"><div class="bub-head"><b>${L.STYLIST_NAME} says</b></div>${why.map((l) => `<p>${l}</p>`).join('')}</div>` : ''}
+    <p class="muted small">AI previews are an approximation. Real results depend on your hair and your barber or stylist.</p>`;
 }

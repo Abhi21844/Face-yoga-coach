@@ -368,3 +368,69 @@ test('Alex uses gentle wording about eyes, skin and jaw', () => {
   assert.match(text, /pharmacist or dermatologist/); assert.match(text, /pregnant/);
   assert.match(text, /flexibility/);
 });
+
+/* ---------- consultation, verdict, realistic preview ---------- */
+const consultProfile = (o = {}) => baseProfile({ consult: { occasion: 'work', goals: ['skin'], budget: 'mid', avoid: [] }, obs: { eyes: { level: 'upturned' }, circles: { level: 'noticeable' }, texture: { level: 'natural' }, symmetry: { level: 'balanced', higher: 'left' } }, ...o });
+
+test('verdict: strengths, priorities and goal ordering', () => {
+  const p = consultProfile(), R = L.deriveResults(p), V = L.verdict(R, p);
+  assert.equal(V.strengths.length, 3); assert.equal(V.priorities.length, 3);
+  assert.match(V.headline, /face, .* colouring/);
+  assert.match(V.priorities[0], /under-eye|sleep/i, 'a skin goal puts skin first');
+  const p2 = consultProfile({ consult: { occasion: 'work', goals: ['hair'], budget: 'low', avoid: [] } });
+  assert.match(L.verdict(L.deriveResults(p2), p2).priorities[0], /^Move to/);
+  assert.match(V.budgetAdvice, /./); assert.match(V.occasionLine, /work/i);
+  for (const v of [...V.strengths, ...V.priorities, V.best, V.headline]) assert.doesNotMatch(v, /undefined|NaN/);
+});
+
+test('verdict works without a photo scan and for women / bald profiles', () => {
+  const p = baseProfile({ presentation: 'women', density: 'bald', obs: null, consult: { occasion: 'events', goals: [], budget: 'high', avoid: ['bold'] } });
+  const V = L.verdict(L.deriveResults(p), p);
+  assert.equal(V.strengths.length, 3); assert.ok(V.priorities.length >= 2);
+  assert.doesNotMatch(JSON.stringify(V), /undefined|beard/i);
+});
+
+test('Alex speaks the verdict right after the greeting, using the occasion', () => {
+  const p = consultProfile(), script = L.stylistScript(L.deriveResults(p), p);
+  assert.deepEqual(script.slice(0, 2).map((s) => s.id), ['intro', 'verdict']);
+  const text = script.slice(0, 2).flatMap((s) => s.lines).join(' ');
+  assert.match(text, /work and meetings/i); assert.match(text, /What is working/); assert.match(text, /What I would work on first/);
+  assert.doesNotMatch(text, /undefined/);
+});
+
+test('occasion reorders outfits; avoiding loud colours calms the top', () => {
+  const R = (occ, avoid = []) => { const p = baseProfile({ consult: { occasion: occ, goals: [], budget: 'mid', avoid } }); return L.deriveResults(p); };
+  assert.equal(R('work').outfits[0].occasion, 'Work'); assert.equal(R('dating').outfits[0].occasion, 'Evening'); assert.equal(R('everyday').outfits[0].occasion, 'Everyday');
+  const bold = L.buildOutfits({ ...baseProfile(), consult: { avoid: [] }, contrastLevel: 'high' }, 'True Spring', 'bold')[0].pieces[0].color;
+  const calm = L.buildOutfits({ ...baseProfile(), consult: { avoid: ['bold'] }, contrastLevel: 'high' }, 'True Spring', 'bold')[0].pieces[0].color;
+  assert.notEqual(bold.h, calm.h);
+});
+
+test('preview prompts keep identity, never use pronouns, and fit the person', () => {
+  const p = consultProfile(), R = L.deriveResults(p);
+  for (const k of L.previewKinds(p)) {
+    const pr = L.previewPrompt(k, R, p, k === 'custom' ? 'wearing a leather jacket' : '');
+    assert.match(pr, /SAME person/); assert.match(pr, /photorealistic/); assert.doesNotMatch(pr, /undefined|\b(he|she|his|her|him)\b/i, k);
+    assert.ok(pr.length > 150, k);
+  }
+  assert.match(L.previewPrompt('beardLong', R, p), /long, full, well-groomed beard/);
+  assert.match(L.previewPrompt('custom', R, p, 'add\nsunglasses'), /add sunglasses/);
+  assert.equal(L.previewPrompt('nonsense', R, p), '');
+  const w = baseProfile({ presentation: 'women' });
+  assert.ok(!L.previewKinds(w).some((k) => k.startsWith('beard') || k === 'cleanShaven'));
+  assert.ok(L.previewKinds(p).includes('beardLong'));
+  assert.equal(L.previewPrompt('custom', R, p, 'x'.repeat(500)).split('Change ONLY this: ')[1].split(' The result')[0].length <= 200, true);
+});
+
+test('Google image request/response handling', () => {
+  const req = L.geminiRequest('hello', 'QUJD');
+  assert.equal(req.contents[0].parts[0].text, 'hello'); assert.equal(req.contents[0].parts[1].inlineData.mimeType, 'image/jpeg'); assert.deepEqual(req.generationConfig.responseModalities, ['TEXT', 'IMAGE']);
+  assert.deepEqual(L.parseGeminiImage({ candidates: [{ content: { parts: [{ text: 'ok' }, { inlineData: { mimeType: 'image/png', data: 'AAA' } }] } }] }), { mime: 'image/png', data: 'AAA' });
+  assert.equal(L.parseGeminiImage({ candidates: [{ content: { parts: [{ inline_data: { mime_type: 'image/jpeg', data: 'B' } }] } }] }).mime, 'image/jpeg');
+  assert.match(L.parseGeminiImage({ promptFeedback: { blockReason: 'SAFETY' } }).error, /blocked/);
+  assert.match(L.parseGeminiImage({ candidates: [{ content: { parts: [{ text: 'I cannot do that' }] } }] }).error, /words instead of a picture/);
+  assert.match(L.parseGeminiImage({ candidates: [{ finishReason: 'SAFETY' }] }).error, /SAFETY/);
+  assert.match(L.parseGeminiImage(null).error, /empty/); assert.equal(L.parseGeminiImage({ error: { message: 'bad', code: 400 } }).code, 400);
+  for (const [st, re] of [[401, /rejected/], [403, /rejected/], [404, /model/], [429, /limit/], [503, /busy/], [400, /process/]]) assert.match(L.geminiErrorMessage(st, ''), re);
+  assert.match(L.geminiErrorMessage(400, 'API key not valid'), /did not accept that key/);
+});

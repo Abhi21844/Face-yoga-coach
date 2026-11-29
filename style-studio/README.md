@@ -30,3 +30,8 @@ npm test            # unit tests (logic + knowledge base)
 Open `index.html` through any static server. Add `?demo=round` (or `oval`, `square`, `oblong`, `heart`, `diamond`) to get a "Use demo face" button that skips the camera and models, for UI testing.
 
 Files: `data.js` (styling knowledge), `logic.js` (pure, tested), `app.js` (UI, camera, MediaPipe), `style.css`, `index.html`.
+
+## Consultation, verdict and realistic previews
+- **Consultation:** step 1 asks occasion, goals, budget and things to avoid. They shape the verdict, outfit order and shopping advice.
+- **Verdict:** right after the scan Alex says how you look: headline, what is working, what to work on first. It starts speaking when results open (if the browser allows) and is always written too.
+- **Realistic previews ("See me" tab):** uses Google's image AI with **your own key** (get one at aistudio.google.com/apikey). The key is kept only in this browser's localStorage. The photo is sent to Google only when you press Generate, after you tick the consent box. Default model `gemini-2.5-flash-image`; it can be changed under Settings if Google renames it. Costs a few cents per picture on your Google account. Not available in kiosk mode unless a key is pasted for the session.
