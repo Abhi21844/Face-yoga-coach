@@ -1,4 +1,5 @@
 import * as L from './logic.js';
+import { WHATIF } from './data.js';
 import { HAIR_TEXTURE, HAIR_DENSITY, BEARD_GROWTH, BUILD, FACE_SHAPES, HAIR_COLORS, EYE_COLORS, QUIZ, SETTINGS, SEASONS, GLASSES_STYLES } from './data.js';
 
 const MP_VERSION = '0.10.14';
@@ -79,7 +80,7 @@ function showScreen(name) {
   window.scrollTo(0, 0);
 }
 $('btnStart').onclick = () => { S.step = 1; showScreen('wizard'); renderStep(); };
-$('btnContinue').onclick = () => showResults('look');
+$('btnContinue').onclick = () => showResults('stylist');
 $('btnRestart').onclick = () => {
   if (!confirm('Start over? This clears your saved style profile from this device.')) return;
   stopCamera(); store.del(KEY); P = fresh(); Object.assign(S, { photo: null, lm: null, manual: false, detected: null, warning: '' });
@@ -108,7 +109,7 @@ $('btnBack').onclick = () => { stopCamera(); S.step = Math.max(1, S.step - 1); r
 $('btnNext').onclick = () => {
   stopCamera();
   if (S.step < STEPS) { S.step++; renderStep(); return; }
-  P.done = true; save(); showResults('look');
+  P.done = true; save(); showResults('stylist');
 };
 
 /* Step 1 */
@@ -149,7 +150,7 @@ $('fileFace').onchange = async (e) => {
   try { await analysePhoto(await fileToCanvas(f)); } catch (err) { scanFailed(err); }
 };
 $('btnSkipScan').onclick = () => {
-  S.manual = true; S.lm = null; S.photo = null;
+  S.manual = true; S.lm = null; S.photo = null; P.obs = null;
   P.face = P.face || { shape: 'oval', jawStrength: 'medium' };
   P.colors = P.colors || { skinHex: '#e3b48f', skinLab: L.hexToLab('#e3b48f'), undertone: 'neutral', hair: 'brown', eye: 'brown', depthOverride: null };
   S.step = 3; renderStep();
@@ -204,11 +205,13 @@ function finishAnalysis(canvas, lm) {
   const col = L.analyseColours(img.data, w, h, lm, m);
   if (!col) { scanFailed(new Error('We could not read colours from that photo.')); return; }
   const q = L.captureQuality(m, { a: col.lumaA ?? 130, b: col.lumaB ?? 130 });
+  P.obs = L.faceObservations(img.data, w, h, lm, m);
   S.warning = q.ok ? '' : `Photo note: ${q.msg.toLowerCase()}. Results may be off; adjust below.`;
   const hairLab = col.hairRgb && L.rgbToLab(...col.hairRgb);
   const hairOk = hairLab && L.deltaE(hairLab, col.skinLab) > 14 && !(hairLab.L > 88 && L.labChroma(hairLab) < 10);
   S.photo = canvas; S.lm = lm; S.manual = false;
   S.detected = { m, hairGuess: !!hairOk, eyeGuess: !!col.eyeRgb, skinHex: col.skinHex };
+  P.obs = P.obs || null;
   P.face = { shape, jawStrength, m: { length: m.length, jaw: m.jaw, fore: m.fore } };
   P.colors = {
     skinHex: col.skinHex, skinLab: col.skinLab, undertone: L.undertoneFromLab(col.skinLab),
@@ -360,6 +363,7 @@ $('fileBody').onchange = async (e) => {
 /* ---------- Results ---------- */
 function showResults(tab) {
   S.R = L.deriveResults(P);
+  if (S.R) S.script = L.stylistScript(S.R, P);
   if (!S.R) { S.step = 1; showScreen('wizard'); renderStep(); return; }
   showScreen('results'); setTab(tab || S.tab);
 }
@@ -367,11 +371,71 @@ document.querySelectorAll('#tabbar button').forEach((b) => { b.onclick = () => {
 function setTab(t) {
   S.tab = t;
   document.querySelectorAll('#tabbar button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
-  for (const id of ['look', 'hair', 'colors', 'outfits', 'tryon']) $('tab-' + id).hidden = id !== t;
-  ({ look: renderLook, hair: renderHair, colors: renderColors, outfits: renderOutfits, tryon: renderTryOn })[t](S.R, $('tab-' + t));
+  if (t !== 'stylist') stopSpeech();
+  for (const id of ['stylist', 'look', 'hair', 'colors', 'outfits', 'tryon']) $('tab-' + id).hidden = id !== t;
+  ({ stylist: renderStylist, look: renderLook, hair: renderHair, colors: renderColors, outfits: renderOutfits, tryon: renderTryOn })[t](S.R, $('tab-' + t));
 }
 const rec = (list) => list.map(([n, why]) => `<div class="rec"><b>${n}</b><span>${why}</span></div>`).join('');
 const DISCLAIMER = '<p class="disclaimer">These are style guidelines, not rules. Wear what makes you feel confident.</p>';
+/* ---------- The talking stylist ---------- */
+const synth = 'speechSynthesis' in window ? window.speechSynthesis : null;
+let speakToken = 0, voiceName = store.get('ss.voice') || '', rate = parseFloat(store.get('ss.rate') || '1');
+function enVoices() { return synth ? synth.getVoices().filter((v) => /^en/i.test(v.lang)) : []; }
+function pickVoice() {
+  const vs = enVoices();
+  return vs.find((v) => v.name === voiceName)
+    || vs.find((v) => /Daniel|Google UK English Male|Aaron|Rishi|Alex|Fred/i.test(v.name))
+    || vs.find((v) => /^en-(IN|GB)/i.test(v.lang)) || vs[0] || null;
+}
+function stopSpeech() { speakToken++; if (synth) synth.cancel(); document.querySelectorAll('.line.speaking').forEach((e) => e.classList.remove('speaking')); const b = $('btnTalk'); if (b) b.textContent = '▶ Listen to my style review'; }
+// Speak a list of DOM line elements one after another, highlighting each.
+function speakLines(els) {
+  if (!synth) return;
+  synth.cancel(); const token = ++speakToken; let i = 0;
+  const next = () => {
+    if (token !== speakToken) return;
+    document.querySelectorAll('.line.speaking').forEach((e) => e.classList.remove('speaking'));
+    if (i >= els.length) { stopSpeech(); return; }
+    const el = els[i++]; el.classList.add('speaking'); el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const u = new SpeechSynthesisUtterance(el.textContent); const v = pickVoice(); if (v) { u.voice = v; u.lang = v.lang; } u.rate = rate;
+    u.onend = next; u.onerror = next; synth.speak(u);
+  };
+  next();
+}
+function renderStylist(R, el) {
+  const sections = S.script;
+  const bubbles = sections.map((s) => `<div class="bubble" data-id="${s.id}"><div class="bub-head"><b>${s.title}</b>${synth ? `<button class="mini play" data-sec="${s.id}" aria-label="Play ${s.title}">▶</button>` : ''}</div>${s.lines.map((l) => `<p class="line">${l}</p>`).join('')}</div>`).join('');
+  const whatKinds = ['beardFull', 'beardStubble', 'cleanShaven', 'hairShort', 'hairLong'].filter((k) => !(P.presentation === 'women' && k.startsWith('beard') || P.presentation === 'women' && k === 'cleanShaven'));
+  el.innerHTML = `<h2>Your stylist</h2>
+    <div class="card stylist-card"><div class="avatar">${L.STYLIST_NAME[0]}</div><div><b>${L.STYLIST_NAME}</b><p class="muted small">Personal stylist · speaks to you, on your phone only</p></div></div>
+    ${synth ? `<button class="btn big primary" id="btnTalk">▶ Listen to my style review</button>
+    <div class="inline wrap" style="margin-bottom:12px"><select id="voiceSel" aria-label="Voice"></select><div class="chips tight" id="rateChips"></div></div>`
+      : '<div class="note">Spoken audio is not supported in this browser. You can still read the review below.</div>'}
+    ${bubbles}
+    <h3 class="section-title">Ask ${L.STYLIST_NAME}: what if I…</h3>
+    <div class="chips" id="whatIf">${whatKinds.map((k) => `<button class="chip" data-k="${k}">${WHATIF[k].label}</button>`).join('')}</div>
+    <div class="bubble" id="whatAns" hidden></div>
+    <div class="note">Realistic photo previews (you with a bigger beard or shorter hair) need an AI image service and are not switched on yet. ${L.STYLIST_NAME} describes how each change would look on your face shape.</div>
+    ${P.obs ? '<p class="muted small">Eye, skin and symmetry comments come from your photo and are cosmetic observations, not medical advice. Lighting and phone beauty filters can change them, so retake in daylight if something looks off.</p>' : ''}${DISCLAIMER}`;
+  if (!synth) return;
+  const sel = $('voiceSel');
+  const fill = () => { const vs = enVoices(); const cur = pickVoice(); sel.innerHTML = vs.map((v) => `<option value="${v.name}" ${cur && v.name === cur.name ? 'selected' : ''}>${v.name}</option>`).join('') || '<option>Default voice</option>'; };
+  fill(); synth.onvoiceschanged = fill;
+  sel.onchange = () => { voiceName = sel.value; store.set('ss.voice', voiceName); };
+  chipGroup($('rateChips'), [['0.9', 'Slow'], ['1', 'Normal'], ['1.15', 'Fast']], String(rate), (v) => { rate = parseFloat(v); store.set('ss.rate', v); });
+  $('btnTalk').onclick = () => {
+    if ($('btnTalk').textContent.startsWith('■')) { stopSpeech(); return; }
+    $('btnTalk').textContent = '■ Stop'; speakLines([...el.querySelectorAll('.bubble:not(#whatAns) .line')]);
+  };
+  el.querySelectorAll('.play').forEach((b) => { b.onclick = () => { stopSpeech(); $('btnTalk').textContent = '■ Stop'; speakLines([...el.querySelectorAll(`.bubble[data-id="${b.dataset.sec}"] .line`)]); }; });
+  const ans = $('whatAns');
+  el.querySelectorAll('#whatIf .chip').forEach((c) => { c.onclick = () => {
+    stopSpeech(); const lines = L.whatIf(c.dataset.k, R, P);
+    ans.hidden = false; ans.innerHTML = `${lines.map((l) => `<p class="line">${l}</p>`).join('')}`;
+    speakLines([...ans.querySelectorAll('.line')]);
+  }; });
+}
+
 const SET_LABEL = { men: "Men's cuts", women: "Women's cuts" };
 
 function renderLook(R, el) {

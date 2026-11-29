@@ -4,6 +4,7 @@ import {
   HAIR, HAIR_TEXTURE, HAIR_DENSITY, HAIR_COLOR_BY_FAMILY, BEARD, BEARD_JAW, BEARD_GROWTH,
   GLASSES, GLASSES_STYLES, HATS, EARRINGS, SEASONS, HAIR_COLORS, EYE_COLORS,
   ARCHETYPES, QUIZ, BODY_TYPES, BUILD, HEIGHT_NOTES, PROPORTION_NOTES, FACE_SHAPES,
+  WHATIF,
 } from './data.js';
 
 /* ---------- Face landmarks (MediaPipe Face Landmarker, 478 points) ---------- */
@@ -11,6 +12,7 @@ export const LM = {
   top: 10, chin: 152, cheekA: 234, cheekB: 454, gonA: 58, gonB: 288, templeA: 21, templeB: 251,
   chinA: 172, chinB: 397, nose: 1, eyeOuterA: 33, eyeOuterB: 263, eyeInnerA: 133, eyeInnerB: 362,
   skinA: 205, skinB: 425, forehead: 151, irisA: 468, irisB: 473, irisEdgeA: 469, irisEdgeB: 474,
+  lidLowA: 145, lidLowB: 374, browA: 105, browB: 334,
 };
 const dist = (a, b, w, h) => Math.hypot((a.x - b.x) * w, (a.y - b.y) * h);
 
@@ -383,4 +385,139 @@ export function syntheticLandmarks({ length = 1.34, jaw = 0.86, fore = 0.9, chin
   set(LM.irisA, cx * w - (eo + ei) / 2, ey); set(LM.irisB, cx * w + (eo + ei) / 2, ey);
   set(LM.irisEdgeA, cx * w - (eo + ei) / 2 + W * 0.03, ey); set(LM.irisEdgeB, cx * w + (eo + ei) / 2 + W * 0.03, ey);
   return lm;
+}
+
+/* ---------- Face observations (what a stylist would notice) ---------- */
+// Tilt of the eye line from inner to outer corner, corrected for head roll. Positive = lifted outer corner.
+export function eyeTilt(lm, w, h) {
+  const P = (i) => ({ x: lm[i].x * w, y: lm[i].y * h });
+  const ang = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
+  const roll = ang(P(LM.eyeOuterA), P(LM.eyeOuterB));
+  const deg = (r) => (r * 180) / Math.PI;
+  const A = deg(ang(P(LM.eyeOuterA), P(LM.eyeInnerA)) - roll);
+  const B = -deg(ang(P(LM.eyeInnerB), P(LM.eyeOuterB)) - roll);
+  const avg = (A + B) / 2;
+  return { tiltA: A, tiltB: B, avg, level: avg < OBS_T.tiltDown ? 'downturned' : avg > OBS_T.tiltUp ? 'upturned' : 'neutral' };
+}
+// Thresholds are rough starting points (not calibrated on a large set of faces).
+export const OBS_T = { tiltDown: 1, tiltUp: 5, circleMild: 6, circleStrong: 12, texSmooth: 0.012, texNatural: 0.03, symSlight: 0.012, symNoticeable: 0.025 };
+
+// Under-eye darkness vs the cheek (CIE L* difference). Shadows from overhead light also raise this.
+export function darkCircles(data, w, h, lm, m) {
+  const r = Math.max(3, m.widthPx * 0.028), rc = Math.max(4, m.widthPx * 0.04);
+  const under = (i) => sampleRegion(data, w, h, lm[i].x * w, lm[i].y * h + m.lengthPx * 0.06, r);
+  const cheek = (i) => sampleRegion(data, w, h, lm[i].x * w, lm[i].y * h, rc);
+  const uA = under(LM.lidLowA), uB = under(LM.lidLowB), cA = cheek(LM.skinA), cB = cheek(LM.skinB);
+  if (!uA || !uB || !cA || !cB) return null;
+  const Lx = (p) => rgbToLab(p.r, p.g, p.b).L;
+  const delta = (Lx(cA) - Lx(uA) + Lx(cB) - Lx(uB)) / 2;
+  return { delta, level: delta >= OBS_T.circleStrong ? 'pronounced' : delta >= OBS_T.circleMild ? 'noticeable' : 'minimal' };
+}
+
+// Fine skin texture: roughness of the cheek patches (luma residual vs neighbours), relative to brightness.
+export function skinTexture(data, w, h, lm, m) {
+  const step = Math.max(1, Math.round(m.widthPx / 220)), r = Math.max(6, m.widthPx * 0.07);
+  const luma = (x, y) => { const i = (y * w + x) * 4; return 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]; };
+  let sum2 = 0, sumL = 0, n = 0;
+  for (const idx of [LM.skinA, LM.skinB]) {
+    const cx = Math.round(lm[idx].x * w), cy = Math.round(lm[idx].y * h);
+    for (let y = cy - Math.round(r); y <= cy + Math.round(r); y++) for (let x = cx - Math.round(r); x <= cx + Math.round(r); x++) {
+      if ((x - cx) ** 2 + (y - cy) ** 2 > r * r) continue;
+      if (x - step < 0 || y - step < 0 || x + step >= w || y + step >= h) continue;
+      const l = luma(x, y), nb = (luma(x - step, y) + luma(x + step, y) + luma(x, y - step) + luma(x, y + step)) / 4;
+      sum2 += (l - nb) ** 2; sumL += l; n++;
+    }
+  }
+  if (!n) return null;
+  const rel = Math.sqrt(sum2 / n) / Math.max(sumL / n, 1);
+  return { rel, level: rel < OBS_T.texSmooth ? 'smooth' : rel < OBS_T.texNatural ? 'natural' : 'textured' };
+}
+
+// Brow height asymmetry (brow-to-eye gap, corrected for roll). `higher` is the person's own side.
+export function symmetry(lm, w, h, m) {
+  const P = (i) => ({ x: lm[i].x * w, y: lm[i].y * h });
+  const roll = Math.atan2(P(LM.eyeOuterB).y - P(LM.eyeOuterA).y, P(LM.eyeOuterB).x - P(LM.eyeOuterA).x);
+  const yr = (p) => -p.x * Math.sin(roll) + p.y * Math.cos(roll);
+  const gap = (lid, brow) => yr(P(lid)) - yr(P(brow));
+  const gA = gap(LM.lidLowA, LM.browA), gB = gap(LM.lidLowB, LM.browB);
+  const diff = Math.abs(gA - gB) / m.lengthPx;
+  return { diff, higher: gA > gB ? 'right' : 'left', level: diff < OBS_T.symSlight ? 'balanced' : diff < OBS_T.symNoticeable ? 'slight' : 'noticeable' };
+}
+export function faceObservations(data, w, h, lm, m) {
+  const strip = (o) => o && Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? Math.round(v * 1000) / 1000 : v]));
+  return { eyes: strip(eyeTilt(lm, w, h)), circles: strip(darkCircles(data, w, h, lm, m)), texture: strip(skinTexture(data, w, h, lm, m)), symmetry: strip(symmetry(lm, w, h, m)) };
+}
+
+/* ---------- The stylist's spoken review ---------- */
+const list = (a) => (a.length <= 1 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
+const low = (s) => s.charAt(0).toLowerCase() + s.slice(1);
+const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+export const STYLIST_NAME = 'Alex';
+
+export function stylistScript(R, p) {
+  const o = p.obs || null;
+  const S = [];
+  const add = (id, title, lines) => lines.length && S.push({ id, title, lines });
+  add('intro', 'Hello', [`Hi, I'm ${STYLIST_NAME}, your personal stylist.`, "Let me take a proper look at you. I'll be honest about what is working and what we can improve, and then show you how I would style you."]);
+
+  const jaw = { strong: 'Your jawline is strong, which is a real asset. We will show it off.', soft: 'Your jawline is on the softer side, so we will use grooming and cut to add definition.', medium: 'Your jawline is nicely defined without being harsh.' }[R.face.jawStrength];
+  add('face', 'Your face', [`You have a ${R.face.name.toLowerCase()} face. ${R.face.blurb}`, jaw]);
+
+  if (o) {
+    const eyes = [];
+    if (o.eyes) {
+      if (o.eyes.level === 'downturned') eyes.push('Now your eyes. They have a gentle downward tilt, which can read as soft or a little tired.', 'It is very fixable. Keep the outer end of your brows lifted and neat, avoid brows that slope down at the tail, and choose glasses with a strong top line or an upswept shape.', 'A bit more sleep and a light eye cream also make the area look more awake.');
+      else if (o.eyes.level === 'upturned') eyes.push('Your eyes have a lifted outer corner, which gives you an alert, confident look. Keep your brows neat and do not flatten that lift.');
+      else eyes.push('Your eyes sit nicely level, a balanced and friendly shape that suits almost any frame.');
+    }
+    if (o.circles) {
+      if (o.circles.level === 'pronounced') eyes.push('I can see noticeable dark circles under your eyes.', 'Sleep, water and daily sunscreen make the biggest difference. Add an eye cream with caffeine or vitamin C, and a peach-toned concealer on tired days.', 'Lighting can exaggerate shadows, so retake your photo facing a window to double check. If the darkness is new, on one side only, or very persistent, mention it to a doctor.');
+      else if (o.circles.level === 'noticeable') eyes.push('There is a mild shadow under your eyes. Good sleep, water, sunscreen and a light eye cream will keep it in check.');
+      else eyes.push('Under your eyes looks fresh, with little to no dark circles.');
+    }
+    add('eyes', 'Eyes', eyes);
+    const skin = [];
+    if (o.texture) {
+      if (o.texture.level === 'textured') skin.push('Your skin shows some visible texture.', 'A simple routine helps: a gentle cleanser, sunscreen every day, niacinamide in the morning, and a mild exfoliating acid once or twice a week. If you add retinol, start slowly at night.');
+      else if (o.texture.level === 'natural') skin.push('Your skin texture looks healthy and natural. Keep up daily sunscreen and moisturiser.');
+      else skin.push('Your skin looks smooth and even. Phone cameras can soften skin a little, but the basics still apply: sunscreen daily and keep it moisturised.');
+    }
+    if (o.symmetry && o.symmetry.level !== 'balanced') skin.push(`Your ${o.symmetry.higher} brow sits a little higher than the other. Everyone has this. Groom your brows to match the lower side, and a side part on that side can balance it.`);
+    add('skin', 'Skin and balance', skin);
+  } else add('eyes', 'Eyes and skin', ['I did not get a photo scan, so I cannot comment on your eyes or skin. Do a face scan and I will give you a proper review.']);
+
+  const s = R.season;
+  add('colour', 'Your colours', [`Your colour season is ${s.name}. ${s.blurb}`, `Your best colours are ${list(s.best.slice(0, 4).map((c) => c.n.toLowerCase()))}.`, `${cap1(list(s.metals.map(low)))} jewellery will flatter you. Keep ${list(s.avoid.map((c) => c.n.toLowerCase()))} away from your face.`]);
+
+  const h = R.hair[0];
+  const hair = [`For your hair, my top pick is ${low(h.do[0][0])}. ${h.do[0][1]}`, `Another good option is ${low(h.do[1][0])}.`, `One thing to avoid: ${low(h.avoid[0])}`];
+  if (R.densityNote) hair.push(R.densityNote);
+  add('hair', 'Hair', hair);
+
+  if (R.beard) {
+    if (R.beard.show) add('beard', 'Facial hair', [`For facial hair, my top pick is ${low(R.beard.do[0][0])}. ${R.beard.do[0][1]}`, R.beard.jawNote]);
+    else add('beard', 'Facial hair', [R.beard.cleanShaven, R.beard.jawNote]);
+  }
+
+  const e = R.outfits[0], piece = (slot) => e.pieces.find((x) => x.slot === slot);
+  add('outfit', 'Your look', [`Your style is ${R.personality.primary.name.replace('The ', '').toLowerCase()}: ${R.personality.primary.tagline.toLowerCase()}`,
+    `For everyday, try ${low(piece('Top').item)} in ${piece('Top').color.n.toLowerCase()}, with ${low(piece('Bottom').item)} in ${piece('Bottom').color.n.toLowerCase()}.`,
+    `Frames to try: ${list(R.accessories.glasses.styles.map((g) => g.name.toLowerCase()))}.`, R.accessories.watch + '.']);
+  add('close', 'The best version of you', ['That is the best version of you in a nutshell.', 'Ask me what you would like to try, like a fuller beard or shorter hair, and I will tell you how it would work on your face.']);
+  return S;
+}
+
+// Answers to "what if I ..." questions, tailored to face shape, jaw and hair.
+export function whatIf(kind, R, p) {
+  const shape = R.face.shape, W = WHATIF[kind];
+  if (!W) return [];
+  const lines = [W.intro(R.face.name.toLowerCase()), W[shape]];
+  if (kind === 'beardFull' || kind === 'beardStubble') {
+    if (p.growth === 'patchy') lines.push('You mentioned patchy growth, so keep it short or grow it for four weeks before deciding.');
+    if (R.face.jawStrength === 'strong') lines.push('With a strong jaw, keep it tight so it does not hide your best feature.');
+    if (R.face.jawStrength === 'soft') lines.push('Your jaw is soft, so a beard will give you more definition. Keep the neckline sharp.');
+  }
+  if (kind === 'hairShort' && p.density && ['thinning', 'receding'].includes(p.density)) lines.push('Short also suits thinning hair. It looks thicker than length does.');
+  if (kind === 'hairLong' && p.texture === 'coily') lines.push('With coily hair, length shrinks, so plan for a shape that works at its natural length.');
+  return lines;
 }

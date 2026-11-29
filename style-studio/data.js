@@ -401,3 +401,27 @@ export const PROPORTION_NOTES = {
   longTorso: 'Your torso is long relative to your legs. High-rise trousers, tucked tops, cropped jackets and shoes that match your trousers lengthen your legs.',
   balanced:  'Your torso and legs are well balanced, so most rises and jacket lengths will work. Fit matters more than cut.',
 };
+
+/* ---------- "What if I..." answers ---------- */
+export const WHATIF = {
+  beardFull: { label: 'A fuller beard', intro: (f) => `A fuller beard on a ${f} face:`,
+    oval: 'Works well. Keep the sides medium and the neckline sharp.', round: 'Works if you keep the sides short and the chin longer. That lengthens the face. Avoid wide fullness at the cheeks.',
+    square: 'Possible, but it can add boxiness. Keep it short and tight, or go for stubble instead.', oblong: 'Keep it fuller at the cheeks and shorter on the chin, so it does not lengthen your face further.',
+    heart: 'One of the best choices for you. It builds fullness along the jaw to balance a narrower chin.', diamond: 'A good choice. Fill the jaw so it matches your cheekbones, and keep the cheeks neat.' },
+  beardStubble: { label: 'Stubble', intro: (f) => `Stubble on a ${f} face:`,
+    oval: 'A safe, sharp choice. It adds a little edge without changing your balance.', round: 'It adds some definition. Keep it a touch longer on the chin and shave the cheek line cleanly.',
+    square: 'Excellent. Heavy stubble shows off your jaw without adding bulk.', oblong: 'Fine, but keep it even. Avoid a long, pointed chin.',
+    heart: 'Helpful. Keep it even along the jaw to add some weight at the chin.', diamond: 'Good. Keep it even across the jaw so the cheekbones do not dominate.' },
+  cleanShaven: { label: 'Clean-shaven', intro: (f) => `Clean-shaven on a ${f} face:`,
+    oval: 'Looks sharp and balanced.', round: 'Fine, but you lose the definition a beard adds. Pair it with a haircut that has height.',
+    square: 'Great. A clean shave shows off your strong jaw.', oblong: 'Fine. Pair it with a fringe or side volume to balance the length.',
+    heart: 'Okay, but your chin will look narrower. Add some volume at the sides of your hair.', diamond: 'Okay. Add a fringe so the forehead looks wider.' },
+  hairShort: { label: 'Short hair', intro: (f) => `Short hair on a ${f} face:`,
+    oval: 'Suits you. Almost any short cut works.', round: 'Go short on the sides with height on top. Avoid a uniform buzz that emphasises roundness.',
+    square: 'A short textured crop looks strong. A buzz cut shows off the jaw if you like a sharp look.', oblong: 'Short sides can lengthen the face, so keep a fringe or some volume at the sides.',
+    heart: 'Keep some length at the sides or a fringe. Very short can emphasise a narrow chin.', diamond: 'A short crop works well with a fringe or texture at the front to add width at the forehead.' },
+  hairLong: { label: 'Longer hair', intro: (f) => `Longer hair on a ${f} face:`,
+    oval: 'Suits you. Layers keep it balanced.', round: 'Long layers past the chin lengthen the face. Avoid fullness at the cheeks.',
+    square: 'Soft waves and layers soften the jaw.', oblong: 'Keep volume at the sides and avoid flat, very long hair, which pulls the face down.',
+    heart: 'Layers that start at the chin add weight where you need it.', diamond: 'Keep it fuller at the jaw and forehead, and tuck it behind the ears to show your cheekbones.' },
+};

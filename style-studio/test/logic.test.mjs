@@ -200,3 +200,72 @@ test('deriveResults for a woman, mix, and missing body', () => {
   assert.equal(none.beard.show, false);
   assert.equal(L.deriveResults({ presentation: 'men' }), null);
 });
+
+/* ---------- observations & stylist ---------- */
+const imgOf = (w, h, fn) => { const d = new Uint8ClampedArray(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const [r, g, b] = fn(x, y); const i = (y * w + x) * 4; d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255; } return d; };
+
+test('eye tilt: level, droopy and lifted, independent of head roll', () => {
+  const mk = (dy) => { const lm = L.syntheticLandmarks(); // dy>0 raises the outer corners (px)
+    lm[L.LM.eyeOuterA].y -= dy / 800; lm[L.LM.eyeOuterB].y -= dy / 800; return lm; };
+  assert.ok(Math.abs(L.eyeTilt(mk(0), 640, 800).avg) < 0.5);
+  assert.equal(L.eyeTilt(mk(-14), 640, 800).level, 'downturned');
+  assert.equal(L.eyeTilt(mk(20), 640, 800).level, 'upturned');
+  assert.ok(L.eyeTilt(mk(20), 640, 800).avg > 0);
+  // rotate the whole face 15 degrees: tilt must not change much
+  const base = mk(10), rot = base.map((p) => { const x = (p.x - 0.5) * 640, y = (p.y - 0.5) * 800, a = 15 * Math.PI / 180; return { x: 0.5 + (x * Math.cos(a) - y * Math.sin(a)) / 640, y: 0.5 + (x * Math.sin(a) + y * Math.cos(a)) / 800, z: 0 }; });
+  assert.ok(Math.abs(L.eyeTilt(base, 640, 800).avg - L.eyeTilt(rot, 640, 800).avg) < 1);
+});
+
+test('dark circles: detects a darker under-eye region', () => {
+  const lm = L.syntheticLandmarks(), m = L.faceMeasures(lm, 640, 800);
+  const flat = imgOf(640, 800, () => [214, 160, 124]);
+  assert.equal(L.darkCircles(flat, 640, 800, lm, m).level, 'minimal');
+  const dark = imgOf(640, 800, (x, y) => {
+    for (const i of [L.LM.lidLowA, L.LM.lidLowB]) { const dx = x - lm[i].x * 640, dy = y - (lm[i].y * 800 + m.lengthPx * 0.06); if (dx * dx + dy * dy < 400) return [150, 105, 90]; }
+    return [214, 160, 124];
+  });
+  assert.equal(L.darkCircles(dark, 640, 800, lm, m).level, 'pronounced');
+});
+
+test('skin texture: smooth vs rough', () => {
+  const lm = L.syntheticLandmarks(), m = L.faceMeasures(lm, 640, 800);
+  const smooth = imgOf(640, 800, () => [214, 160, 124]);
+  let seed = 1; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const rough = imgOf(640, 800, () => { const n = (rnd() - 0.5) * 50; return [214 + n, 160 + n, 124 + n]; });
+  assert.equal(L.skinTexture(smooth, 640, 800, lm, m).level, 'smooth');
+  assert.equal(L.skinTexture(rough, 640, 800, lm, m).level, 'textured');
+});
+
+test('symmetry: brow height difference and which side is higher', () => {
+  const lm = L.syntheticLandmarks(), m = L.faceMeasures(lm, 640, 800);
+  lm[L.LM.lidLowA].y = lm[L.LM.lidLowB].y = 0.45; lm[L.LM.browA].y = lm[L.LM.browB].y = 0.38;
+  assert.equal(L.symmetry(lm, 640, 800, m).level, 'balanced');
+  lm[L.LM.browA].y = 0.34; // image-left brow higher = person's right
+  const s = L.symmetry(lm, 640, 800, m);
+  assert.equal(s.level, 'noticeable'); assert.equal(s.higher, 'right');
+});
+
+test('stylist script: complete, readable, no placeholders', () => {
+  const obs = { eyes: { level: 'downturned' }, circles: { level: 'pronounced' }, texture: { level: 'textured' }, symmetry: { level: 'noticeable', higher: 'left' } };
+  for (const pres of ['men', 'women', 'mix']) for (const shape of Object.keys(FACE_SHAPES)) {
+    const p = baseProfile({ presentation: pres, face: { shape, jawStrength: 'medium' }, obs });
+    const R = L.deriveResults(p), script = L.stylistScript(R, p);
+    const text = script.flatMap((s) => s.lines).join(' ');
+    assert.ok(script.length >= 8, `${pres}/${shape}`);
+    assert.doesNotMatch(text, /undefined|NaN|\[object|null/, `${pres}/${shape}`);
+    assert.match(text, /droop|downward tilt/i); assert.match(text, /dark circles/i); assert.match(text, /left brow/);
+  }
+  // without a photo scan it says so instead of inventing observations
+  const p = baseProfile(); const noObs = L.stylistScript(L.deriveResults(p), p).flatMap((s) => s.lines).join(' ');
+  assert.match(noObs, /did not get a photo scan/);
+  assert.doesNotMatch(noObs, /dark circles/);
+});
+
+test('what-if answers exist for every face shape and kind', () => {
+  for (const kind of ['beardFull', 'beardStubble', 'cleanShaven', 'hairShort', 'hairLong']) for (const shape of Object.keys(FACE_SHAPES)) {
+    const p = baseProfile({ face: { shape, jawStrength: 'strong' }, growth: 'patchy', density: 'thinning' });
+    const lines = L.whatIf(kind, L.deriveResults(p), p);
+    assert.ok(lines.length >= 2 && lines.every((l) => l && !/undefined/.test(l)), `${kind}/${shape}`);
+  }
+  assert.deepEqual(L.whatIf('nonsense', L.deriveResults(baseProfile()), baseProfile()), []);
+});
