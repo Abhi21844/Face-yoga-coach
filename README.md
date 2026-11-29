@@ -25,6 +25,13 @@ Use the 🔊 button to mute voice coaching and ◐ to switch between auto, light
 
 Each exercise times out after 90 seconds and moves on; you can also **Skip** or **End** any time.
 
+## Content studio (for recording reels)
+A phone has one camera owner at a time, so this app can't watch you while your camera app records. Use it before you film:
+- **Setup check** (back camera, 9:16 guide): prop the phone where you will film, step in front of it and follow the voice prompts (move left/right, closer/back, tilt the phone, level your head, face the lens, more light). When everything has held for 1.5 s it says "Ready". Then open your normal camera app and record at full quality.
+- **Rehearsal** (front camera): say your lines and get live prompts for framing and eye contact, then a short report (framed well %, eyes on lens %, smile energy, biggest thing to fix).
+
+Directions are from the person's point of view. The thresholds are in `FRAME_RULES` in `logic.js`.
+
 ## Tuning notes
 MediaPipe gives 52 blendshape scores plus 478 landmarks. Each exercise combines the relevant ones into a 0 to 1 movement score (see `EXERCISES` in `logic.js`), compared with your calibrated neutral face. **Fish face** is the hardest to detect, because MediaPipe has no "cheeks sucked in" blendshape and it relies on the landmark geometry; expect to adjust its slider.
 

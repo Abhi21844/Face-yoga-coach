@@ -1,6 +1,7 @@
 import {
   EXERCISES, exerciseById, extractFeatures, makeBaseline, thresholdFor, createTracker, createCoach,
   scoreExercise, scoreSession, scoreLabel, computeStreak, dateKey,
+  clamp, measureFrame, evaluateFraming, firstProblem, createReadyGate, createRehearsalStats, lightFromPixels, FRAME_RULES,
 } from './logic.js';
 
 /* All processing is on-device. The only network requests are for the MediaPipe library and model files. */
@@ -10,7 +11,7 @@ const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/face_landmark
 
 const $ = (id) => document.getElementById(id);
 const el = {
-  home: $('home'), session: $('session'), summary: $('summary'),
+  home: $('home'), session: $('session'), summary: $('summary'), studio: $('studio'),
   video: $('video'), overlay: $('overlay'), stage: $('stage'), stepPill: $('stepPill'), stageMsg: $('stageMsg'),
   exName: $('exName'), exHow: $('exHow'), coachText: $('coachText'), repDots: $('repDots'), repText: $('repText'),
   holdText: $('holdText'), holdFill: $('holdFill'), meterFill: $('meterFill'), meterMark: $('meterMark'),
@@ -99,7 +100,7 @@ function renderHome() {
 
 /* ---------- Screens ---------- */
 function show(name) {
-  for (const s of ['home', 'session', 'summary']) el[s].hidden = s !== name;
+  for (const s of ['home', 'session', 'summary', 'studio']) el[s].hidden = s !== name;
   window.scrollTo(0, 0);
 }
 
@@ -118,24 +119,26 @@ async function loadLandmarker() {
 }
 
 let stream = null, wakeLock = null;
-async function openCamera() {
-  stream = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false,
-  });
-  el.video.srcObject = stream;
-  el.video.setAttribute('playsinline', ''); el.video.muted = true;
-  await el.video.play();
-  if (!el.video.videoWidth) await new Promise((r) => el.video.addEventListener('loadedmetadata', r, { once: true }));
-  const { videoWidth: w, videoHeight: h } = el.video;
-  el.stage.style.setProperty('--ar', (w / h).toFixed(4));
-  el.overlay.width = w; el.overlay.height = h;
+const EX_CAM = { video: el.video, stage: el.stage, overlay: el.overlay };
+let cam = EX_CAM; // the video/stage/overlay currently in use (exercises or content studio)
+async function openCamera(target = EX_CAM, constraints = { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }) {
+  cam = target;
+  stream = await navigator.mediaDevices.getUserMedia({ video: constraints, audio: false });
+  const v = cam.video;
+  v.srcObject = stream;
+  v.setAttribute('playsinline', ''); v.muted = true;
+  await v.play();
+  if (!v.videoWidth) await new Promise((r) => v.addEventListener('loadedmetadata', r, { once: true }));
+  const { videoWidth: w, videoHeight: h } = v;
+  cam.stage.style.setProperty('--ar', (w / h).toFixed(4));
+  cam.overlay.width = w; cam.overlay.height = h;
   drawer = null;
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch (e) { /* optional */ }
 }
 function closeCamera() {
   cancelAnimationFrame(raf); raf = 0;
   if (stream) stream.getTracks().forEach((t) => t.stop());
-  stream = null; el.video.srcObject = null;
+  stream = null; cam.video.srcObject = null;
   try { wakeLock?.release(); } catch (e) { /* ignore */ }
   wakeLock = null;
 }
@@ -181,7 +184,7 @@ async function startSession(ids) {
 function failSession(e) {
   console.error(e);
   closeCamera();
-  S.phase = 'idle';
+  S.phase = 'idle'; ST.phase = 'idle';
   let msg = 'Something went wrong starting the camera.';
   if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) msg = 'Camera access was blocked. On iPhone: Settings › Safari › Camera, set to Ask or Allow, then try again.';
   else if (e && e.name === 'NotFoundError') msg = 'No camera was found on this device.';
@@ -370,6 +373,188 @@ function updateHud(score, tr) {
   el.repText.textContent = `${Math.min(reps, goal)} of ${goal} reps`;
 }
 
+
+/* ---------- Content studio: setup check (back camera) and rehearsal (front camera) ---------- */
+const ST_CAM = { video: $('sVideo'), stage: $('sStage'), overlay: $('sOverlay') };
+const ST = { mode: null, phase: 'idle', gate: null, stats: null, calib: [], calibStart: 0, base: null, lastSmileT: 0, readyShown: false, lastKey: '', startT: 0 };
+const studioCoach = createCoach({
+  now: () => performance.now() / 1000, speak,
+  show: (t) => { $('sCoach').textContent = t; },
+});
+const lightCanvas = document.createElement('canvas'); lightCanvas.width = 32; lightCanvas.height = 32;
+const CHECK_LABELS = {
+  visible: 'Whole face in frame', size: 'Distance', side: 'Centred left and right', height: 'Camera height',
+  level: 'Head level', turn: 'Facing the lens', pitch: 'Chin height', gaze: 'Eyes on the lens', light: 'Enough light', even: 'Even light',
+};
+const ADVICE = {
+  visible: 'Keep your whole face inside the frame.', size: 'Hold a steady distance from the lens.', side: 'Stay centred in the frame.',
+  height: 'Keep the camera at eye level.', level: 'Keep your head level.', turn: 'Face the lens straight on.', pitch: 'Keep your chin level.',
+  gaze: 'Look at the lens, not the screen or your notes.', light: 'Improve your light before you film.', even: 'Light your face evenly.',
+};
+
+function faceLight(lm, v) {
+  try {
+    let minX = 1, maxX = 0, minY = 1, maxY = 0;
+    for (const p of lm) { if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x; if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y; }
+    const sx = clamp(minX) * v.videoWidth, sy = clamp(minY) * v.videoHeight;
+    const sw = Math.max(8, (clamp(maxX) - clamp(minX)) * v.videoWidth), sh = Math.max(8, (clamp(maxY) - clamp(minY)) * v.videoHeight);
+    const ctx = lightCanvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(v, sx, sy, sw, sh, 0, 0, 32, 32);
+    return lightFromPixels(ctx.getImageData(0, 0, 32, 32).data, 32, 32);
+  } catch (e) { return null; } // light check is a bonus: skip it if the browser blocks pixel reads
+}
+
+function drawGuide(ctx, w, h, ok) {
+  ctx.clearRect(0, 0, w, h);
+  const R = FRAME_RULES;
+  ctx.save();
+  ctx.lineWidth = Math.max(2, w / 360);
+  // thirds
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  for (const f of [1 / 3, 2 / 3]) { ctx.beginPath(); ctx.moveTo(w * f, 0); ctx.lineTo(w * f, h); ctx.moveTo(0, h * f); ctx.lineTo(w, h * f); ctx.stroke(); }
+  // zones that Reels / Shorts cover with buttons and captions
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.fillRect(0, h * 0.78, w, h * 0.22); ctx.fillRect(w * 0.86, h * 0.45, w * 0.14, h * 0.33);
+  ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.font = `${Math.round(w / 30)}px sans-serif`; ctx.textAlign = 'center';
+  ctx.fillText('app buttons / captions', w * 0.5, h * 0.9);
+  // target for the face
+  const cy = (R.eyeY[0] + R.eyeY[1]) / 2 + 0.04, rx = w * ((R.width[0] + R.width[1]) / 4), ry = rx * 1.3;
+  ctx.setLineDash([w / 28, w / 40]); ctx.strokeStyle = ok ? '#7cd4a8' : 'rgba(255,255,255,0.85)'; ctx.lineWidth = Math.max(3, w / 220);
+  ctx.beginPath(); ctx.ellipse(w * 0.5, h * cy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+}
+
+function renderChecks(items) {
+  const ul = $('sChecks');
+  if (ul.children.length !== items.length) {
+    ul.textContent = '';
+    for (let i = 0; i < items.length; i++) { const li = document.createElement('li'); li.innerHTML = '<span class="dot"></span><span class="lbl"></span>'; ul.append(li); }
+  }
+  items.forEach((it, i) => {
+    const li = ul.children[i];
+    li.className = it.ok ? 'ok' : 'bad';
+    li.firstChild.textContent = it.ok ? '✓' : '!';
+    li.lastChild.textContent = it.ok ? CHECK_LABELS[it.key] : it.text;
+  });
+}
+
+async function startStudio(mode) {
+  $('homeError').hidden = true;
+  ST.mode = mode; ST.phase = 'loading'; ST.gate = createReadyGate({ holdSeconds: 1.5 });
+  ST.stats = createRehearsalStats(); ST.calib = []; ST.calibStart = 0; ST.base = null; ST.readyShown = false; ST.lastSmileT = 0;
+  studioCoach.reset();
+  const rear = mode === 'setup';
+  ST_CAM.stage.classList.toggle('rear', rear);
+  $('sTitle').textContent = rear ? 'Setup check' : 'Rehearsal';
+  $('sPill').textContent = rear ? 'Back camera · 9:16' : 'Front camera';
+  $('sHelp').textContent = rear
+    ? 'Prop the phone where you will film, then step in front of it. Listen for the voice prompts.'
+    : 'Say your lines out loud. I will watch your framing and where you look.';
+  $('sResult').hidden = true; $('sCard').hidden = false; $('sAgain').hidden = true; $('sEnd').textContent = 'End';
+  $('sChecks').textContent = ''; $('sCoach').textContent = 'Getting ready…';
+  const constraints = rear
+    ? { facingMode: { ideal: 'environment' }, width: { ideal: 720 }, height: { ideal: 1280 } }
+    : { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 1280 } };
+  const camP = openCamera(ST_CAM, constraints); // inside the tap, as iOS requires
+  speak(''); // unlock speech on iOS
+  show('studio');
+  $('sMsg').innerHTML = 'Starting camera…<small>Allow camera access when asked</small>';
+  try { await camP; $('sMsg').innerHTML = 'Loading face model…<small>Runs on your phone, nothing is uploaded</small>'; await loadLandmarker(); }
+  catch (e) { failSession(e); return; }
+  lastVT = -1; ST.startT = performance.now() / 1000;
+  if (rear) { ST.phase = 'check'; $('sMsg').innerHTML = ''; studioCoach.say('Step in front of the camera.', { priority: true }); }
+  else { ST.phase = 'calibrating'; $('sMsg').innerHTML = 'Relax your face<small>Look at the camera</small>'; studioCoach.say('Relax your face and look at the camera.', { priority: true }); }
+  raf = requestAnimationFrame(studioTick);
+}
+
+function studioTick() {
+  raf = requestAnimationFrame(studioTick);
+  const v = ST_CAM.video;
+  if (!landmarker || v.readyState < 2 || v.currentTime === lastVT) return;
+  lastVT = v.currentTime;
+  const nowMs = performance.now(), t = nowMs / 1000;
+  let res;
+  try { res = landmarker.detectForVideo(v, nowMs); } catch (e) { return; }
+  const lm = res.faceLandmarks && res.faceLandmarks[0];
+  const ctx = ST_CAM.overlay.getContext('2d'), W = ST_CAM.overlay.width, H = ST_CAM.overlay.height;
+  if (ST.phase === 'done') return;
+
+  if (!lm) {
+    drawGuide(ctx, W, H, false);
+    ST.gate.reset(); ST.readyShown = false;
+    if (ST.phase === 'running') ST.stats.addNoFace();
+    if (ST.phase === 'calibrating') { ST.calib = []; ST.calibStart = 0; }
+    $('sMsg').className = 'stage-msg'; $('sMsg').innerHTML = ST.phase === 'loading' ? '' : 'I can\'t see your face<small>Step into the frame</small>';
+    studioCoach.say('I can\'t see your face. Step into the frame.', { key: 'noface', gap: 6 });
+    return;
+  }
+  const cats = (res.faceBlendshapes && res.faceBlendshapes[0] && res.faceBlendshapes[0].categories) || [];
+  const bs = {}; for (const c of cats) bs[c.categoryName] = c.score;
+  const dims = { w: v.videoWidth, h: v.videoHeight };
+  const f = extractFeatures(lm, bs, dims);
+
+  if (ST.phase === 'calibrating') {
+    drawGuide(ctx, W, H, false);
+    if (!ST.calibStart) ST.calibStart = t;
+    ST.calib.push(f);
+    if (t - ST.calibStart >= 2 && ST.calib.length >= 10) {
+      ST.base = makeBaseline(ST.calib); ST.phase = 'running'; ST.startT = t;
+      $('sMsg').innerHTML = '';
+      studioCoach.say('Go ahead. Start your take.', { priority: true });
+    }
+    return;
+  }
+
+  const m = measureFrame(lm, bs, dims);
+  const light = faceLight(lm, v);
+  const items = evaluateFraming(m, light, { checkGaze: true });
+  const problem = firstProblem(items);
+  drawGuide(ctx, W, H, !problem);
+  renderChecks(items);
+  const msg = $('sMsg');
+
+  if (ST.mode === 'setup') {
+    const ready = ST.gate.update(!problem, t);
+    if (ready) {
+      if (!ST.readyShown) { ST.readyShown = true; msg.className = 'stage-msg ready'; msg.innerHTML = 'Ready ✓<small>Lock the phone, then open your camera app</small>'; }
+      studioCoach.say('You are set. Keep the phone where it is, then open your camera app and record.', { key: 'ready', gap: 25, priority: true });
+    } else {
+      if (ST.readyShown && problem) { ST.readyShown = false; msg.className = 'stage-msg'; msg.innerHTML = ''; }
+      if (problem) studioCoach.say(problem.text, { key: problem.key, gap: 5 });
+    }
+    return;
+  }
+
+  // rehearsal
+  const smile = clamp(f.smile - ST.base.smile);
+  if (smile > 0.15) ST.lastSmileT = t;
+  ST.stats.add({ items, smile });
+  $('sPill').textContent = `Front camera · ${Math.floor(t - ST.startT)}s`;
+  if (problem) studioCoach.say(problem.text, { key: problem.key, gap: 6 });
+  else if (t - Math.max(ST.lastSmileT, ST.startT) > 12) studioCoach.say('Bring a little more energy. Try a smile.', { key: 'energy', gap: 20 });
+}
+
+function endStudio() {
+  const wasRehearsal = ST.mode === 'rehearse' && ST.phase === 'running';
+  ST.phase = 'done';
+  closeCamera();
+  try { speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+  if (!wasRehearsal) { ST.phase = 'idle'; renderHome(); show('home'); return; }
+  const r = ST.stats.result();
+  const list = $('sResultList'); list.textContent = '';
+  const row = (a, b) => { const li = document.createElement('li'); li.innerHTML = '<span></span><span class="r"></span>'; li.firstChild.textContent = a; li.lastChild.textContent = b; list.append(li); };
+  row('Framed well', `${r.onCameraPct}% of the take`);
+  row('Eyes on the lens', `${r.lensPct}%`);
+  row('Smile energy', r.avgSmile > 0.3 ? 'High' : r.avgSmile > 0.12 ? 'Good' : 'Low');
+  if (r.noFacePct > 5) row('Out of frame', `${r.noFacePct}%`);
+  $('sAdvice').textContent = r.frames < 20 ? 'That take was too short to judge. Try again with a longer run.'
+    : r.topProblem ? `Biggest thing to fix: ${ADVICE[r.topProblem]}`
+    : 'Great take. Your framing and eye contact stayed steady.';
+  $('sCard').hidden = true; $('sResult').hidden = false; $('sAgain').hidden = false; $('sEnd').textContent = 'Done';
+  ST.phase = 'summary';
+  studioCoach.reset(); studioCoach.say(r.frames < 20 ? 'Take finished.' : `Take finished. You were framed well ${r.onCameraPct} percent of the time.`, { priority: true });
+}
+
 /* ---------- Controls ---------- */
 el.sens.addEventListener('input', () => {
   const ex = S.ex || S.plan[S.idx];
@@ -381,12 +566,17 @@ el.sens.addEventListener('input', () => {
   el.meterMark.style.left = `${S.threshold * 100}%`;
 });
 $('btnStart').onclick = () => startSession();
+$('btnSetup').onclick = () => startStudio('setup');
+$('btnRehearse').onclick = () => startStudio('rehearse');
+$('sEnd').onclick = () => { if (ST.phase === 'summary') { ST.phase = 'idle'; renderHome(); show('home'); } else endStudio(); };
+$('sAgain').onclick = () => startStudio('rehearse');
 $('btnSkip').onclick = () => { if (S.phase === 'active' || S.phase === 'intro') advance(); };
 $('btnEnd').onclick = endSession;
 $('btnAgain').onclick = () => startSession(S.plan.map((e) => e.id));
 $('btnHome').onclick = () => { renderHome(); show('home'); };
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && S.phase !== 'idle') endSession(); // camera stops when the app is backgrounded
+  if (document.hidden && (ST.phase === 'check' || ST.phase === 'running' || ST.phase === 'calibrating' || ST.phase === 'loading')) endStudio();
 });
 
 renderHome();

@@ -284,3 +284,116 @@ export function computeStreak(history, today = dateKey()) {
   while (days.has(cursor)) { n++; cursor = prevDay(cursor); }
   return n;
 }
+
+/* ---------- Content studio: framing, light and delivery checks ----------
+   All directions are from the PERSON's point of view (they stand in front of the camera), and use raw camera
+   coordinates, so they are the same for the back and front camera: a face at the image's left edge sits on
+   the person's right, so they must move to their left. */
+export const NOSE_TIP = 1;
+export const FRAME_RULES = {
+  centerX: [0.4, 0.6],     // face centre, fraction of frame width
+  eyeY: [0.2, 0.42],       // eye line, fraction of frame height (upper third, clear of reel buttons)
+  width: [0.28, 0.55],     // face width, fraction of frame width
+  yaw: 0.18, roll: 7, pitch: [0.17, 0.4], gaze: 0.35,
+  light: [0.28, 0.82], side: 0.2,
+};
+
+// lm: 478 normalised landmarks (0..1 of the frame). dims: video pixels. bs: blendshape scores.
+export function measureFrame(lm, bs = {}, dims = { w: 1, h: 1 }) {
+  let minX = 1, maxX = 0, minY = 1, maxY = 0;
+  for (const p of lm) { if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x; if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y; }
+  const a = lm[LM.eyeOuterA], b = lm[LM.eyeOuterB], nose = lm[NOSE_TIP];
+  const iod = Math.hypot((a.x - b.x) * dims.w, (a.y - b.y) * dims.h) || 1;
+  const faceH = Math.hypot((lm[LM.foreheadTop].x - lm[LM.chin].x) * dims.w, (lm[LM.foreheadTop].y - lm[LM.chin].y) * dims.h) || 1;
+  const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2;
+  const g = (n) => bs[n] || 0;
+  const gazeOff = Math.max(
+    avg(g('eyeLookInLeft'), g('eyeLookOutRight')), avg(g('eyeLookOutLeft'), g('eyeLookInRight')),
+    avg(g('eyeLookUpLeft'), g('eyeLookUpRight')), avg(g('eyeLookDownLeft'), g('eyeLookDownRight')),
+  );
+  return {
+    cx: (minX + maxX) / 2, eyeY: midY, widthFrac: maxX - minX,
+    visible: minX > 0.015 && maxX < 0.985 && minY > 0.015 && maxY < 0.985,
+    yaw: ((nose.x - midX) * dims.w) / iod,
+    pitch: ((nose.y - midY) * dims.h) / faceH,
+    roll: (Math.atan2((b.y - a.y) * dims.h, (b.x - a.x) * dims.w) * 180) / Math.PI,
+    gazeOff,
+  };
+}
+
+// light: { mean, left, right } luma 0..1 of the face area, or null when unknown.
+// Returns a list in priority order. Each item: { key, ok, text } (text = what to do when not ok).
+export function evaluateFraming(m, light = null, { checkGaze = true } = {}) {
+  const R = FRAME_RULES;
+  const items = [];
+  const add = (key, ok, text) => items.push({ key, ok, text });
+  add('visible', m.visible, 'Your face is cut off. Step back or zoom out.');
+  add('size', m.widthFrac >= R.width[0] && m.widthFrac <= R.width[1],
+    m.widthFrac < R.width[0] ? 'Move closer to the camera.' : 'Step back from the camera.');
+  add('side', m.cx >= R.centerX[0] && m.cx <= R.centerX[1],
+    m.cx < R.centerX[0] ? 'Move to your left.' : 'Move to your right.');
+  add('height', m.eyeY >= R.eyeY[0] && m.eyeY <= R.eyeY[1],
+    m.eyeY > R.eyeY[1] ? 'Tilt the phone down a little.' : 'Tilt the phone up a little.');
+  add('level', Math.abs(m.roll) <= R.roll, 'Level your head. You are tilted.');
+  add('turn', Math.abs(m.yaw) <= R.yaw,
+    m.yaw > 0 ? 'Turn a little to your right to face the lens.' : 'Turn a little to your left to face the lens.');
+  add('pitch', m.pitch >= R.pitch[0] && m.pitch <= R.pitch[1], 'Face the lens straight on. Check your chin height.');
+  if (checkGaze) add('gaze', m.gazeOff <= R.gaze, 'Look at the camera lens.');
+  if (light) {
+    add('light', light.mean >= R.light[0] && light.mean <= R.light[1],
+      light.mean < R.light[0] ? 'Too dark. Face a window or a lamp.' : 'Too bright. Turn away from the strong light.');
+    add('even', Math.abs(light.left - light.right) <= R.side, 'Light is hitting one side of your face. Turn towards the light.');
+  }
+  return items;
+}
+export const firstProblem = (items) => items.find((i) => !i.ok) || null;
+
+// "Ready" only after everything has been fine for holdSeconds without a break.
+export function createReadyGate({ holdSeconds = 1.5 } = {}) {
+  let since = null;
+  return {
+    update(allOk, t) {
+      if (!allOk) { since = null; return false; }
+      if (since === null) since = t;
+      return t - since >= holdSeconds;
+    },
+    reset() { since = null; },
+  };
+}
+
+// Rehearsal stats: how much of the take you were framed well and looking at the lens, plus smile energy.
+export function createRehearsalStats() {
+  let frames = 0, good = 0, lens = 0, noFace = 0, smileSum = 0;
+  const problems = {};
+  return {
+    add({ items, smile = 0 }) {
+      frames++;
+      const bad = firstProblem(items);
+      if (!bad) good++; else problems[bad.key] = (problems[bad.key] || 0) + 1;
+      if (items.find((i) => i.key === 'gaze')?.ok !== false) lens++;
+      smileSum += smile;
+    },
+    addNoFace() { frames++; noFace++; },
+    result() {
+      if (!frames) return { frames: 0, onCameraPct: 0, lensPct: 0, avgSmile: 0, noFacePct: 0, topProblem: null };
+      const top = Object.entries(problems).sort((a, b) => b[1] - a[1])[0];
+      return {
+        frames, onCameraPct: Math.round((100 * good) / frames), lensPct: Math.round((100 * lens) / frames),
+        avgSmile: smileSum / Math.max(1, frames - noFace), noFacePct: Math.round((100 * noFace) / frames),
+        topProblem: top ? top[0] : null,
+      };
+    },
+  };
+}
+
+export function lightFromPixels(px, w, h) {
+  // px: RGBA bytes of the face region. Returns { mean, left, right } luma 0..1.
+  let sum = 0, l = 0, r = 0, nl = 0, nr = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    const v = (0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]) / 255;
+    sum += v;
+    if (x < w / 2) { l += v; nl++; } else { r += v; nr++; }
+  }
+  return { mean: sum / (w * h), left: l / Math.max(1, nl), right: r / Math.max(1, nr) };
+}

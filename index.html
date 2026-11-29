@@ -46,6 +46,13 @@
     <p class="privacy">🔒 Runs fully on your phone. Video and images are never uploaded.</p>
     <p id="homeError" class="error" role="alert" hidden></p>
 
+    <div class="card studio-card">
+      <h2>Content studio</h2>
+      <p class="muted small">For recording reels. Check your framing first, then film in your normal camera app at full quality.</p>
+      <button id="btnSetup" class="btn primary">Setup check · back camera · 9:16</button>
+      <button id="btnRehearse" class="btn secondary">Rehearsal · front camera</button>
+    </div>
+
     <h2 class="section-title">Or practise one exercise</h2>
     <ul id="exerciseList" class="ex-list"></ul>
 
@@ -87,6 +94,31 @@
     <div class="btn-row">
       <button id="btnSkip" class="btn secondary">Skip</button>
       <button id="btnEnd" class="btn ghost">End</button>
+    </div>
+  </section>
+
+  <!-- CONTENT STUDIO -->
+  <section id="studio" class="screen" hidden>
+    <div class="stage" id="sStage">
+      <video id="sVideo" playsinline muted autoplay></video>
+      <canvas id="sOverlay"></canvas>
+      <div id="sPill" class="pill"></div>
+      <div id="sMsg" class="stage-msg" aria-live="polite"></div>
+    </div>
+    <div class="card coach-card" id="sCard">
+      <h2 id="sTitle">Setup check</h2>
+      <p id="sCoach" class="coach-text" aria-live="polite">Getting ready…</p>
+      <ul id="sChecks" class="checks"></ul>
+      <p id="sHelp" class="muted small"></p>
+    </div>
+    <div id="sResult" class="card" hidden>
+      <h2>Rehearsal results</h2>
+      <ul id="sResultList" class="sum-list"></ul>
+      <p id="sAdvice" class="muted"></p>
+    </div>
+    <div class="btn-row">
+      <button id="sAgain" class="btn secondary" hidden>Rehearse again</button>
+      <button id="sEnd" class="btn ghost">End</button>
     </div>
   </section>
 

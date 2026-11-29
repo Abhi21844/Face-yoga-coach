@@ -242,3 +242,78 @@ test('extractFeatures reads eyeSquint', () => {
   const f = L.extractFeatures(fakeLandmarks(), { eyeSquintLeft: 0.2, eyeSquintRight: 0.6 });
   assert.ok(Math.abs(f.eyeSquint - 0.4) < 1e-9);
 });
+
+// ---- content studio ----
+const goodLm = () => {
+  // face centred, eyes at y=0.3, width ~0.4
+  const lm = fakeLandmarks({ [L.NOSE_TIP]: [0.5, 0.36] });
+  const set = (i, x, y) => { lm[i] = { x, y, z: 0 }; };
+  set(L.LM.eyeOuterA, 0.4, 0.3); set(L.LM.eyeOuterB, 0.6, 0.3);
+  set(L.LM.foreheadTop, 0.5, 0.18); set(L.LM.chin, 0.5, 0.5);
+  set(0, 0.3, 0.2); set(5, 0.7, 0.45); // spread of the face: x 0.3..0.7
+  return lm;
+};
+const dims = { w: 1080, h: 1920 };
+test('measureFrame + evaluateFraming: a well framed face passes everything', () => {
+  const m = L.measureFrame(goodLm(), {}, dims);
+  assert.ok(m.visible); assert.ok(Math.abs(m.cx - 0.5) < 0.05);
+  const items = L.evaluateFraming(m, { mean: 0.5, left: 0.5, right: 0.5 });
+  assert.equal(L.firstProblem(items), null, JSON.stringify(items.filter((i) => !i.ok)));
+});
+test('direction wording is from the person\'s point of view', () => {
+  const left = goodLm().map((p) => ({ ...p, x: p.x - 0.25 }));   // face drifts to the image's left
+  const items = L.evaluateFraming(L.measureFrame(left, {}, dims));
+  assert.match(items.find((i) => i.key === 'side').text, /your left/i);
+  const right = goodLm().map((p) => ({ ...p, x: p.x + 0.25 }));
+  assert.match(L.evaluateFraming(L.measureFrame(right, {}, dims)).find((i) => i.key === 'side').text, /your right/i);
+});
+test('face too small / big / cut off / low in frame are reported', () => {
+  const scale = (k) => goodLm().map((p) => ({ x: 0.5 + (p.x - 0.5) * k, y: 0.3 + (p.y - 0.3) * k, z: 0 }));
+  assert.match(L.firstProblem(L.evaluateFraming(L.measureFrame(scale(0.5), {}, dims))).text, /closer/i);
+  assert.match(L.evaluateFraming(L.measureFrame(scale(1.8), {}, dims)).find((i) => i.key === 'size').text, /step back/i);
+  const cut = goodLm(); cut[0] = { x: 0.5, y: 0.0, z: 0 };
+  assert.equal(L.firstProblem(L.evaluateFraming(L.measureFrame(cut, {}, dims))).key, 'visible');
+  const low = goodLm().map((p) => ({ ...p, y: p.y + 0.3 }));
+  assert.match(L.evaluateFraming(L.measureFrame(low, {}, dims)).find((i) => i.key === 'height').text, /down/i);
+});
+test('head tilt, turn and looking away are caught', () => {
+  const tilted = goodLm(); tilted[L.LM.eyeOuterB] = { x: 0.6, y: 0.36, z: 0 };
+  assert.equal(L.evaluateFraming(L.measureFrame(tilted, {}, dims)).find((i) => i.key === 'level').ok, false);
+  const turned = goodLm(); turned[L.NOSE_TIP] = { x: 0.58, y: 0.36, z: 0 };
+  const t = L.evaluateFraming(L.measureFrame(turned, {}, dims)).find((i) => i.key === 'turn');
+  assert.equal(t.ok, false); assert.match(t.text, /right/i);
+  const m = L.measureFrame(goodLm(), { eyeLookUpLeft: 0.6, eyeLookUpRight: 0.6 }, dims);
+  assert.equal(L.evaluateFraming(m).find((i) => i.key === 'gaze').ok, false);
+  assert.equal(L.evaluateFraming(m, null, { checkGaze: false }).some((i) => i.key === 'gaze'), false);
+});
+test('lighting: dark, blown-out and one-sided light', () => {
+  const m = L.measureFrame(goodLm(), {}, dims);
+  const f = (light) => L.evaluateFraming(m, light);
+  assert.match(f({ mean: 0.1, left: 0.1, right: 0.1 }).find((i) => i.key === 'light').text, /dark/i);
+  assert.match(f({ mean: 0.95, left: 0.95, right: 0.95 }).find((i) => i.key === 'light').text, /bright/i);
+  assert.equal(f({ mean: 0.5, left: 0.8, right: 0.2 }).find((i) => i.key === 'even').ok, false);
+});
+test('lightFromPixels reads brightness and left/right balance', () => {
+  const w = 4, h = 2, px = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; const v = x < 2 ? 255 : 0; px[i] = px[i + 1] = px[i + 2] = v; px[i + 3] = 255; }
+  const r = L.lightFromPixels(px, w, h);
+  assert.ok(Math.abs(r.mean - 0.5) < 1e-9 && r.left > 0.99 && r.right < 0.01);
+});
+test('ready gate needs a steady hold and resets on any break', () => {
+  const g = L.createReadyGate({ holdSeconds: 1.5 });
+  assert.equal(g.update(true, 0), false);
+  assert.equal(g.update(true, 1.0), false);
+  assert.equal(g.update(false, 1.2), false);   // break
+  assert.equal(g.update(true, 1.3), false);
+  assert.equal(g.update(true, 2.9), true);
+});
+test('rehearsal stats: on-camera %, lens %, top problem, no-face', () => {
+  const ok = [{ key: 'side', ok: true }, { key: 'gaze', ok: true }];
+  const off = [{ key: 'side', ok: false, text: 'x' }, { key: 'gaze', ok: false, text: 'y' }];
+  const s = L.createRehearsalStats();
+  s.add({ items: ok, smile: 0.4 }); s.add({ items: ok, smile: 0.2 }); s.add({ items: off, smile: 0 }); s.addNoFace();
+  const r = s.result();
+  assert.equal(r.frames, 4); assert.equal(r.onCameraPct, 50); assert.equal(r.noFacePct, 25);
+  assert.equal(r.topProblem, 'side'); assert.ok(Math.abs(r.avgSmile - 0.2) < 1e-9);
+  assert.equal(L.createRehearsalStats().result().frames, 0);
+});
