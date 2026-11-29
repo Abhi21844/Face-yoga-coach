@@ -1,1 +1,1 @@
-{ "name": "face-yoga-coach", "private": true, "type": "module", "scripts": { "test": "node --test test/*.test.mjs" } }
+{ "name": "face-yoga-coach", "private": true, "type": "module", "scripts": { "test": "node --test test/*.test.mjs style-studio/test/*.test.mjs" } }

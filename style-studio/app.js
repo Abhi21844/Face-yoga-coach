@@ -1,0 +1,540 @@
+import * as L from './logic.js';
+import { HAIR_TEXTURE, HAIR_DENSITY, BEARD_GROWTH, BUILD, FACE_SHAPES, HAIR_COLORS, EYE_COLORS, QUIZ, SETTINGS, SEASONS, GLASSES_STYLES } from './data.js';
+
+const MP_VERSION = '0.10.14';
+const MP_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}`;
+const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+
+const $ = (id) => document.getElementById(id);
+const DEMO = new URLSearchParams(location.search).get('demo');
+
+/* ---------- Profile (kept in localStorage, never the photo) ---------- */
+const KEY = 'ss.profile.v1';
+const fresh = () => ({
+  done: false, presentation: 'men', texture: 'straight', density: 'full', growth: 'medium', build: 'average', unit: 'cm', heightCm: null,
+  face: null, colors: null, quiz: { answers: [null, null, null, null], setting: null }, body: null, proportion: null,
+});
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } }, del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } } };
+let P = (() => { try { return { ...fresh(), ...JSON.parse(store.get(KEY) || 'null') }; } catch { return fresh(); } })();
+const save = () => store.set(KEY, JSON.stringify(P));
+
+// Session-only state (photo stays in memory)
+const S = { step: 1, photo: null, lm: null, manual: false, detected: null, warning: '', tab: 'look', R: null };
+
+/* ---------- Helpers ---------- */
+function chipGroup(el, options, value, onPick) {
+  el.innerHTML = '';
+  for (const [val, label] of options) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.textContent = label;
+    b.setAttribute('aria-pressed', String(val === value));
+    b.onclick = () => { onPick(val); chipGroup(el, options, val, onPick); };
+    el.append(b);
+  }
+}
+function swatchGroup(el, options, value, onPick, labelled = false) {
+  el.innerHTML = '';
+  for (const [val, label, hex] of options) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'sw'; b.style.background = hex; b.title = label; b.setAttribute('aria-label', label);
+    b.setAttribute('aria-pressed', String(val === value));
+    b.onclick = () => { onPick(val); swatchGroup(el, options, val, onPick, labelled); };
+    if (labelled) { const w = document.createElement('span'); w.className = 'sw-label'; w.append(b, label); el.append(w); } else el.append(b);
+  }
+}
+const dots = (arr) => `<div class="pal">${arr.map((c) => `<i style="background:${c.h}" title="${c.n}"></i>`).join('')}</div>`;
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/* ---------- MediaPipe (loaded lazily, runs on-device) ---------- */
+let vision = null, faceLm = null, poseLm = null;
+async function loadVision() {
+  if (vision) return vision;
+  const mod = await import(`${MP_BASE}/vision_bundle.mjs`);
+  vision = { mod, fileset: await mod.FilesetResolver.forVisionTasks(`${MP_BASE}/wasm`) };
+  return vision;
+}
+async function make(Cls, model, extra) {
+  const v = await loadVision();
+  const opts = (delegate) => Cls.createFromOptions(v.fileset, { baseOptions: { modelAssetPath: model, delegate }, runningMode: 'IMAGE', ...extra });
+  try { return await opts('GPU'); } catch { return await opts('CPU'); }
+}
+async function loadFace() { if (!faceLm) { const v = await loadVision(); faceLm = await make(v.mod.FaceLandmarker, FACE_MODEL, { numFaces: 1 }); } return faceLm; }
+async function loadPose() { if (!poseLm) { const v = await loadVision(); poseLm = await make(v.mod.PoseLandmarker, POSE_MODEL, { numPoses: 1 }); } return poseLm; }
+
+/* ---------- Theme ---------- */
+const THEMES = ['auto', 'light', 'dark'];
+function applyTheme(t) {
+  if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t);
+  $('btnTheme').setAttribute('aria-label', `Theme: ${t}`); $('btnTheme').title = `Theme: ${t}`;
+}
+let theme = store.get('ss.theme') || 'auto'; applyTheme(theme);
+$('btnTheme').onclick = () => { theme = THEMES[(THEMES.indexOf(theme) + 1) % 3]; store.set('ss.theme', theme); applyTheme(theme); };
+
+/* ---------- Screens ---------- */
+function showScreen(name) {
+  for (const s of ['welcome', 'wizard', 'results']) $(s).hidden = s !== name;
+  $('tabbar').hidden = name !== 'results';
+  $('btnRestart').hidden = name === 'welcome';
+  window.scrollTo(0, 0);
+}
+$('btnStart').onclick = () => { S.step = 1; showScreen('wizard'); renderStep(); };
+$('btnContinue').onclick = () => showResults('look');
+$('btnRestart').onclick = () => {
+  if (!confirm('Start over? This clears your saved style profile from this device.')) return;
+  stopCamera(); store.del(KEY); P = fresh(); Object.assign(S, { photo: null, lm: null, manual: false, detected: null, warning: '' });
+  $('btnContinue').hidden = true; showScreen('welcome');
+};
+if (P.done && P.face && P.colors) $('btnContinue').hidden = false;
+
+/* ---------- Wizard ---------- */
+const STEPS = 5;
+function renderStep() {
+  for (let i = 1; i <= STEPS; i++) $('step' + i).hidden = i !== S.step;
+  $('stepLabel').textContent = `Step ${S.step} of ${STEPS}`;
+  $('barFill').style.width = `${(S.step / STEPS) * 100}%`;
+  $('btnBack').hidden = S.step === 1;
+  $('btnNext').textContent = S.step === STEPS ? 'See my style' : 'Next';
+  if (S.step === 1) renderStep1();
+  if (S.step === 2) renderStep2();
+  if (S.step === 3) renderStep3();
+  if (S.step === 4) renderStep4();
+  if (S.step === 5) renderStep5();
+  updateNext();
+  window.scrollTo(0, 0);
+}
+function updateNext() { $('btnNext').disabled = S.step === 2 && !(S.lm || S.manual); }
+$('btnBack').onclick = () => { stopCamera(); S.step = Math.max(1, S.step - 1); renderStep(); };
+$('btnNext').onclick = () => {
+  stopCamera();
+  if (S.step < STEPS) { S.step++; renderStep(); return; }
+  P.done = true; save(); showResults('look');
+};
+
+/* Step 1 */
+function renderStep1() {
+  chipGroup($('cPresentation'), [['men', "Men's style"], ['women', "Women's style"], ['mix', 'A mix of both']], P.presentation, (v) => { P.presentation = v; save(); renderStep1(); });
+  chipGroup($('cTexture'), Object.entries(HAIR_TEXTURE).map(([k, v]) => [k, v.name]), P.texture, (v) => { P.texture = v; save(); });
+  chipGroup($('cDensity'), Object.entries(HAIR_DENSITY).map(([k, v]) => [k, v.name]), P.density, (v) => { P.density = v; save(); });
+  $('growthWrap').hidden = P.presentation === 'women';
+  chipGroup($('cGrowth'), Object.entries(BEARD_GROWTH).map(([k, v]) => [k, v.name]), P.growth, (v) => { P.growth = v; save(); });
+  chipGroup($('cBuild'), [['lean', 'Lean'], ['average', 'Average'], ['athletic', 'Athletic'], ['fuller', 'Fuller']], P.build, (v) => { P.build = v; save(); });
+  chipGroup($('cUnit'), [['cm', 'cm'], ['in', 'in']], P.unit, (v) => {
+    P.unit = v; save(); $('inHeight').value = P.heightCm ? (v === 'cm' ? Math.round(P.heightCm) : Math.round(P.heightCm / 2.54)) : '';
+  });
+  $('inHeight').value = P.heightCm ? (P.unit === 'cm' ? Math.round(P.heightCm) : Math.round(P.heightCm / 2.54)) : '';
+}
+$('inHeight').oninput = (e) => {
+  const v = parseFloat(e.target.value);
+  P.heightCm = v > 0 ? (P.unit === 'cm' ? v : v * 2.54) : null; save();
+};
+
+/* Step 2: scan */
+let stream = null, camOn = false, okSince = 0, lastT = 0;
+const probe = document.createElement('canvas');
+function showScanPane(name) {
+  $('scanStart').hidden = name !== 'start'; $('scanCam').hidden = name !== 'cam'; $('scanDone').hidden = name !== 'done';
+}
+function scanError(msg) { const e = $('scanError'); e.textContent = msg || ''; e.hidden = !msg; }
+function renderStep2() {
+  scanError('');
+  $('btnDemo').hidden = !DEMO;
+  showScanPane(S.lm ? 'done' : 'start');
+  if (S.lm) drawPreview();
+}
+$('btnUpload').onclick = () => $('fileFace').click();
+$('fileFace').onchange = async (e) => {
+  const f = e.target.files && e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try { await analysePhoto(await fileToCanvas(f)); } catch (err) { scanFailed(err); }
+};
+$('btnSkipScan').onclick = () => {
+  S.manual = true; S.lm = null; S.photo = null;
+  P.face = P.face || { shape: 'oval', jawStrength: 'medium' };
+  P.colors = P.colors || { skinHex: '#e3b48f', skinLab: L.hexToLab('#e3b48f'), undertone: 'neutral', hair: 'brown', eye: 'brown', depthOverride: null };
+  S.step = 3; renderStep();
+};
+$('btnRetake').onclick = () => { S.lm = null; S.photo = null; S.manual = false; renderStep2(); updateNext(); };
+$('btnCamCancel').onclick = () => { stopCamera(); showScanPane('start'); };
+$('btnDemo').onclick = () => {
+  const presets = { oval: {}, round: { length: 1.18, jaw: 0.8, fore: 0.86 }, square: { length: 1.2, jaw: 0.92, fore: 0.92 }, oblong: { length: 1.46 }, heart: { length: 1.33, jaw: 0.78, fore: 0.94 }, diamond: { length: 1.33, jaw: 0.76, fore: 0.82 } };
+  const lm = L.syntheticLandmarks(presets[DEMO] || {});
+  const c = document.createElement('canvas'); c.width = 640; c.height = 800;
+  const g = c.getContext('2d'); g.fillStyle = '#b8c2c9'; g.fillRect(0, 0, 640, 800);
+  const m = L.faceMeasures(lm, 640, 800);
+  g.fillStyle = '#3b2a20'; g.beginPath(); g.ellipse(320, 800 * 0.46 - m.lengthPx * 0.4, m.widthPx * 0.56, m.lengthPx * 0.34, 0, 0, 7); g.fill();
+  g.fillStyle = '#d6a07c'; g.beginPath(); g.ellipse(320, 800 * 0.46, m.widthPx * 0.52, m.lengthPx * 0.52, 0, 0, 7); g.fill();
+  g.fillRect(320 - m.widthPx * 0.18, 800 * 0.46 + m.lengthPx * 0.4, m.widthPx * 0.36, 300);
+  g.fillStyle = '#4a3322'; for (const k of [L.LM.irisA, L.LM.irisB]) { g.beginPath(); g.arc(lm[k].x * 640, lm[k].y * 800, 7, 0, 7); g.fill(); }
+  finishAnalysis(c, lm);
+};
+async function fileToCanvas(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('That file could not be read as an image.')); i.src = url; });
+    const k = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c;
+  } finally { URL.revokeObjectURL(url); }
+}
+function scanFailed(err) {
+  console.error(err);
+  const offline = /fetch|network|load|import|wasm|model/i.test(String(err && err.message));
+  scanError(offline
+    ? 'Could not load the on-device face model (needs an internet connection the first time). You can still continue by entering your details manually.'
+    : (err && err.message) || 'Something went wrong. Try another photo.');
+  $('scanBusy').hidden = true; showScanPane('start');
+}
+async function analysePhoto(canvas) {
+  scanError(''); $('scanBusy').hidden = false;
+  try {
+    await loadFace();
+    const res = faceLm.detect(canvas);
+    const lm = res.faceLandmarks && res.faceLandmarks[0];
+    if (!lm) throw new Error('We could not find a face in that photo. Use a front-facing, well-lit photo with your whole face visible.');
+    finishAnalysis(canvas, lm);
+  } catch (e) { scanFailed(e); } finally { $('scanBusy').hidden = true; }
+}
+function finishAnalysis(canvas, lm) {
+  const w = canvas.width, h = canvas.height;
+  const m = L.faceMeasures(lm, w, h);
+  const { shape, jawStrength } = L.classifyFaceShape(m);
+  const img = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h);
+  const col = L.analyseColours(img.data, w, h, lm, m);
+  if (!col) { scanFailed(new Error('We could not read colours from that photo.')); return; }
+  const q = L.captureQuality(m, { a: col.lumaA ?? 130, b: col.lumaB ?? 130 });
+  S.warning = q.ok ? '' : `Photo note: ${q.msg.toLowerCase()}. Results may be off; adjust below.`;
+  const hairLab = col.hairRgb && L.rgbToLab(...col.hairRgb);
+  const hairOk = hairLab && L.deltaE(hairLab, col.skinLab) > 14 && !(hairLab.L > 88 && L.labChroma(hairLab) < 10);
+  S.photo = canvas; S.lm = lm; S.manual = false;
+  S.detected = { m, hairGuess: !!hairOk, eyeGuess: !!col.eyeRgb, skinHex: col.skinHex };
+  P.face = { shape, jawStrength, m: { length: m.length, jaw: m.jaw, fore: m.fore } };
+  P.colors = {
+    skinHex: col.skinHex, skinLab: col.skinLab, undertone: L.undertoneFromLab(col.skinLab),
+    hair: hairOk ? L.suggestHair(col.hairRgb) : 'brown', eye: col.eyeRgb ? L.suggestEye(col.eyeRgb) : 'brown', depthOverride: null,
+  };
+  save(); S.step = 2; showScanPane('done'); drawPreview(); updateNext();
+  $('scanSummary').textContent = `Found a ${FACE_SHAPES[shape].name.toLowerCase()} face. Next you can check the details we picked up.`;
+}
+function drawPreview() {
+  const c = $('previewCanvas'); c.width = 480; c.height = 600;
+  const g = c.getContext('2d'); const r = drawCrop(g, 480, 600, S.photo, S.lm, 2.2);
+  const m = L.faceMeasures(S.lm, S.photo.width, S.photo.height);
+  g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 3;
+  for (const i of [L.LM.skinA, L.LM.skinB, L.LM.forehead]) {
+    const x = (S.lm[i].x * S.photo.width - r.sx) / r.sw * 480, y = (S.lm[i].y * S.photo.height - r.sy) / r.sh * 600;
+    g.beginPath(); g.arc(x, y, Math.max(6, m.widthPx * 0.035 / r.sw * 480), 0, 7); g.stroke();
+  }
+  if (!$('scanSummary').textContent) $('scanSummary').textContent = 'Face found.';
+}
+// Draw a face-centred crop of the photo into a ctx; returns the source rect used.
+function drawCrop(g, cw, ch, photo, lm, scale = 1.9) {
+  const w = photo.width, h = photo.height;
+  const cheekW = Math.hypot((lm[L.LM.cheekA].x - lm[L.LM.cheekB].x) * w, (lm[L.LM.cheekA].y - lm[L.LM.cheekB].y) * h);
+  const cx = (lm[L.LM.cheekA].x + lm[L.LM.cheekB].x) / 2 * w, cy = (lm[L.LM.top].y + lm[L.LM.chin].y) / 2 * h;
+  const sw = cheekW * scale, sh = sw * ch / cw, sx = cx - sw / 2, sy = cy - sh * 0.46;
+  g.fillStyle = '#d9d4cc'; g.fillRect(0, 0, cw, ch);
+  const x0 = Math.max(0, sx), y0 = Math.max(0, sy), x1 = Math.min(w, sx + sw), y1 = Math.min(h, sy + sh);
+  g.drawImage(photo, x0, y0, x1 - x0, y1 - y0, (x0 - sx) / sw * cw, (y0 - sy) / sh * ch, (x1 - x0) / sw * cw, (y1 - y0) / sh * ch);
+  return { sx, sy, sw, sh };
+}
+
+/* Camera */
+$('btnCamera').onclick = startCamera;
+async function startCamera() {
+  scanError(''); showScanPane('cam'); $('btnCapture').disabled = true; $('camMsg').textContent = 'Starting camera…';
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('This browser cannot open the camera. Try uploading a photo instead.');
+    await loadFace();
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false });
+    const v = $('video'); v.srcObject = stream; await v.play();
+    camOn = true; okSince = 0; requestAnimationFrame(camLoop);
+  } catch (e) {
+    stopCamera(); showScanPane('start');
+    scanError(e && e.name === 'NotAllowedError' ? 'Camera access was blocked. Allow it in your browser settings, or upload a photo instead.' : (e && e.message) || 'Could not start the camera.');
+    if (/fetch|network|import|wasm|model/i.test(String(e && e.message))) scanFailed(e);
+  }
+}
+function stopCamera() {
+  camOn = false;
+  if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+  const v = $('video'); if (v) v.srcObject = null;
+}
+function camLoop(t) {
+  if (!camOn) return;
+  if (t - lastT > 130 && $('video').readyState >= 2) { lastT = t; try { evalFrame(); } catch (e) { console.error(e); } }
+  requestAnimationFrame(camLoop);
+}
+function setCam(ok, msg) {
+  $('camMsg').textContent = msg; $('guide').classList.toggle('ok', ok);
+  if (ok) okSince = okSince || performance.now(); else okSince = 0;
+  $('btnCapture').disabled = !(ok && performance.now() - okSince > 500);
+}
+function evalFrame() {
+  const v = $('video'), vw = v.videoWidth, vh = v.videoHeight;
+  if (!vw) return;
+  const res = faceLm.detect(v); const lm = res.faceLandmarks && res.faceLandmarks[0];
+  if (!lm) return setCam(false, 'Looking for your face…');
+  const fr = L.framing(lm, vw, vh); if (!fr.ok) return setCam(false, fr.msg);
+  const m = L.faceMeasures(lm, vw, vh);
+  const pw = 320, ph = Math.round(320 * vh / vw); probe.width = pw; probe.height = ph;
+  const g = probe.getContext('2d', { willReadFrequently: true }); g.drawImage(v, 0, 0, pw, ph);
+  const d = g.getImageData(0, 0, pw, ph).data, r = Math.max(3, m.widthPx / vw * pw * 0.035);
+  const a = L.sampleRegion(d, pw, ph, lm[L.LM.skinA].x * pw, lm[L.LM.skinA].y * ph, r), b = L.sampleRegion(d, pw, ph, lm[L.LM.skinB].x * pw, lm[L.LM.skinB].y * ph, r);
+  const q = L.captureQuality(m, a && b ? { a: a.luma, b: b.luma } : null);
+  setCam(q.ok, q.msg);
+}
+$('btnCapture').onclick = async () => {
+  const v = $('video'), k = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
+  const c = document.createElement('canvas'); c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  stopCamera(); showScanPane('done'); await analysePhoto(c);
+};
+
+/* Step 3: confirm */
+const SKIN_TONES = [['s1', 'Very light', '#f6dcc9'], ['s2', 'Light', '#efc7a8'], ['s3', 'Light-medium', '#e3b48f'], ['s4', 'Medium', '#d09a72'], ['s5', 'Tan', '#b57b52'], ['s6', 'Brown', '#96603a'], ['s7', 'Deep brown', '#70432a'], ['s8', 'Deep', '#4a2c1c']];
+function renderStep3() {
+  const d = S.detected;
+  $('detectedCard').innerHTML = S.lm && d
+    ? `<h3>From your photo</h3><dl class="kv"><dt>Face</dt><dd>${(d.m.length).toFixed(2)}× longer than wide</dd><dt>Jaw</dt><dd>${Math.round(d.m.jaw * 100)}% of cheek width</dd><dt>Forehead</dt><dd>${Math.round(d.m.fore * 100)}% of cheek width</dd></dl>${S.warning ? `<div class="note">${S.warning}</div>` : ''}${!d.hairGuess ? '<div class="note">We could not read your hair colour reliably. Please pick it below.</div>' : ''}`
+    : '<h3>Manual entry</h3><p class="muted small">No photo scan: choose the options that fit you best. For the most accurate colour match, use the scan later.</p>';
+  const shapeOpts = Object.entries(FACE_SHAPES).map(([k, v]) => [k, v.name]);
+  chipGroup($('cShape'), shapeOpts, P.face.shape, (v) => { P.face.shape = v; save(); });
+  const skinOpts = [...(S.lm && d ? [['detected', 'Detected', d.skinHex]] : []), ...SKIN_TONES];
+  const curSkin = P.colors.skinHex === (d && d.skinHex) && S.lm ? 'detected' : (SKIN_TONES.find((s) => s[2] === P.colors.skinHex) || [])[0];
+  swatchGroup($('cSkin'), skinOpts, curSkin, (id) => {
+    const o = skinOpts.find((s) => s[0] === id); P.colors.skinHex = o[2]; P.colors.skinLab = L.hexToLab(o[2]);
+    if (id !== 'detected') P.colors.undertone = P.colors.undertone || 'neutral'; save(); updateSeasonPreview();
+  }, true);
+  chipGroup($('cUndertone'), [['cool', 'Cool'], ['neutral', 'Neutral'], ['warm', 'Warm']], P.colors.undertone, (v) => { P.colors.undertone = v; save(); updateSeasonPreview(); });
+  swatchGroup($('cHair'), HAIR_COLORS.map((h) => [h.id, h.name, h.hex]), P.colors.hair, (v) => { P.colors.hair = v; save(); updateSeasonPreview(); }, true);
+  swatchGroup($('cEye'), EYE_COLORS.map((h) => [h.id, h.name, h.hex]), P.colors.eye, (v) => { P.colors.eye = v; save(); updateSeasonPreview(); }, true);
+  updateSeasonPreview();
+}
+$('btnUndertoneHelp').onclick = () => { $('undertoneHelp').hidden = !$('undertoneHelp').hidden; };
+function updateSeasonPreview() {
+  const info = L.pickSeason({ skinLab: P.colors.skinLab, undertone: P.colors.undertone, hairId: P.colors.hair, eyeId: P.colors.eye, depth: P.colors.depthOverride });
+  const s = SEASONS[info.season];
+  $('seasonPreview').innerHTML = `<p class="eyebrow">Your colour season</p><span class="big-tag">${info.season}</span>${dots([...s.best.slice(0, 5), ...s.neutrals.slice(0, 2)])}<p class="muted small">${s.blurb}</p>`;
+}
+
+/* Step 4: quiz */
+function renderStep4() {
+  const box = $('quizBox'); box.innerHTML = '';
+  QUIZ.forEach((q, qi) => {
+    const d = document.createElement('div'); d.className = 'quiz-q'; d.innerHTML = `<p>${q.q}</p><div class="chips" id="q${qi}"></div>`; box.append(d);
+    chipGroup(d.querySelector('.chips'), q.o.map(([label], i) => [i, label]), P.quiz.answers[qi], (v) => { P.quiz.answers[qi] = v; save(); });
+  });
+  chipGroup($('cSetting'), SETTINGS.map(([label, key]) => [key, label]), P.quiz.setting, (v) => { P.quiz.setting = v; save(); });
+}
+
+/* Step 5: body */
+function renderStep5() {
+  $('lblChest').textContent = P.presentation === 'women' ? 'Bust' : 'Chest';
+  $('unitLabel').textContent = P.unit;
+  const b = P.body || {};
+  $('inChest').value = b.chest || ''; $('inWaist').value = b.waist || ''; $('inHips').value = b.hips || '';
+  $('bodyResult').textContent = P.proportion ? `Measured: torso is ${Math.round(P.proportion.ratio * 100)}% of leg length (${{ longLegs: 'long legs', longTorso: 'long torso', balanced: 'balanced' }[P.proportion.key]}).` : '';
+  $('bodyError').hidden = true;
+}
+for (const id of ['inChest', 'inWaist', 'inHips']) $(id).oninput = () => {
+  const n = (x) => { const v = parseFloat($(x).value); return v > 0 ? v : 0; };
+  const body = { chest: n('inChest'), waist: n('inWaist'), hips: n('inHips') };
+  P.body = body.chest && body.waist && body.hips ? body : null;
+  save();
+};
+$('btnBodyPhoto').onclick = () => $('fileBody').click();
+$('fileBody').onchange = async (e) => {
+  const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return;
+  const err = $('bodyError'); err.hidden = true; $('bodyResult').textContent = 'Analysing…';
+  try {
+    const c = await fileToCanvas(f); await loadPose();
+    const res = poseLm.detect(c); const lm = res.landmarks && res.landmarks[0];
+    const p = lm && L.proportionFromPose(lm);
+    if (!p) throw new Error('We could not see your full body (head to feet). Stand straight, in full view, and try again.');
+    P.proportion = p; save(); renderStep5();
+  } catch (ex) { console.error(ex); $('bodyResult').textContent = ''; err.textContent = ex.message || 'Could not analyse that photo.'; err.hidden = false; }
+};
+
+/* ---------- Results ---------- */
+function showResults(tab) {
+  S.R = L.deriveResults(P);
+  if (!S.R) { S.step = 1; showScreen('wizard'); renderStep(); return; }
+  showScreen('results'); setTab(tab || S.tab);
+}
+document.querySelectorAll('#tabbar button').forEach((b) => { b.onclick = () => { setTab(b.dataset.tab); window.scrollTo(0, 0); }; });
+function setTab(t) {
+  S.tab = t;
+  document.querySelectorAll('#tabbar button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
+  for (const id of ['look', 'hair', 'colors', 'outfits', 'tryon']) $('tab-' + id).hidden = id !== t;
+  ({ look: renderLook, hair: renderHair, colors: renderColors, outfits: renderOutfits, tryon: renderTryOn })[t](S.R, $('tab-' + t));
+}
+const rec = (list) => list.map(([n, why]) => `<div class="rec"><b>${n}</b><span>${why}</span></div>`).join('');
+const DISCLAIMER = '<p class="disclaimer">These are style guidelines, not rules. Wear what makes you feel confident.</p>';
+const SET_LABEL = { men: "Men's cuts", women: "Women's cuts" };
+
+function renderLook(R, el) {
+  const first = (arr) => arr[0].do[0][0];
+  const beardLine = R.beard && R.beard.show ? R.beard.do[0][0] : R.beard ? 'Clean-shaven' : null;
+  const glass = R.accessories.glasses.styles.map((s) => s.name).slice(0, 2).join(' or ');
+  const summary = `You have a ${R.face.name.toLowerCase()} face and ${R.season.name} colouring with ${R.season.info.contrastLevel} contrast. A ${R.personality.primary.name.replace('The ', '').toLowerCase()} style suits you: try a ${first(R.hair).toLowerCase()}${beardLine && beardLine !== 'Clean-shaven' ? `, a ${beardLine.toLowerCase()}` : ''}, ${glass.toLowerCase()} frames and ${R.accessories.metals[0].toLowerCase()}.`;
+  el.innerHTML = `
+    <h2>Your style profile</h2>
+    <div class="card look-hero">${S.photo ? '<canvas id="lookThumb" width="184" height="232"></canvas>' : ''}
+      <div><p class="eyebrow">Signature style</p><span class="big-tag">${R.personality.primary.name}</span><p class="muted">${R.personality.primary.tagline}${R.personality.secondary ? ` With a touch of ${R.personality.secondary.name.toLowerCase()}.` : ''}</p></div></div>
+    <div class="card"><h3>In one line</h3><p>${summary}</p></div>
+    <div class="card"><dl class="kv">
+      <dt>Face shape</dt><dd>${R.face.name} · ${R.face.jawStrength} jaw</dd>
+      <dt>Colour season</dt><dd>${R.season.name}${R.season.info.lean ? ` (neutral, leaning ${R.season.info.lean})` : ''}</dd>
+      <dt>Hair</dt><dd>${R.hair.map((h) => h.do[0][0]).join(' / ')}</dd>
+      ${R.beard && R.beard.show ? `<dt>Facial hair</dt><dd>${R.beard.do[0][0]}</dd>` : ''}
+      <dt>Glasses</dt><dd>${glass}</dd>
+      <dt>Metals</dt><dd>${R.accessories.metals.join(', ')}</dd>
+      ${R.body ? `<dt>Body</dt><dd>${R.body.name}</dd>` : ''}
+    </dl></div>
+    <div class="card"><h3>Your palette</h3>${dots([...R.season.best, ...R.season.neutrals])}<p class="muted small">${R.season.blurb}</p></div>
+    <div class="card"><h3>${R.face.name} face</h3><p class="muted">${R.face.blurb}</p></div>
+    <button class="btn secondary" id="btnEdit">Edit my details</button>
+    <button class="btn secondary" id="btnRescan">Redo the face scan</button>
+    ${DISCLAIMER}`;
+  if (S.photo) { const c = $('lookThumb'); drawCrop(c.getContext('2d'), 184, 232, S.photo, S.lm, 1.9); }
+  $('btnEdit').onclick = () => { S.step = 1; showScreen('wizard'); renderStep(); };
+  $('btnRescan').onclick = () => { S.step = 2; S.lm = null; S.photo = null; S.manual = false; showScreen('wizard'); renderStep(); };
+}
+
+function renderHair(R, el) {
+  const hairCards = R.hair.map((h) => `<div class="card"><h3>${R.hair.length > 1 ? SET_LABEL[h.set] : 'Best haircuts for you'}</h3>${rec(h.do)}<p class="avoid">${h.avoid.join(' ')}</p></div>`).join('');
+  const notes = [R.textureNote, R.densityNote].filter(Boolean).map((n) => `<p>${n}</p>`).join('');
+  const b = R.beard;
+  const beard = !b ? '' : b.show
+    ? `<h3 class="section-title">Facial hair</h3><div class="card">${rec(b.do)}<p class="avoid">${b.avoid.join(' ')}</p><div class="note">${b.jawNote}</div>${b.growthNote ? `<p class="muted small" style="margin-top:10px">${b.growthNote}</p>` : ''}</div>`
+    : `<h3 class="section-title">Facial hair</h3><div class="card"><p>${b.cleanShaven}</p><p class="muted small">${b.jawNote}</p></div>`;
+  el.innerHTML = `<h2>Hair &amp; grooming</h2><p class="muted">Chosen for your ${R.face.name.toLowerCase()} face shape.</p>${hairCards}
+    <div class="card"><h3>Your hair type</h3>${notes}</div>
+    <div class="card"><h3>Hair colour</h3><p>${R.season.hairColor}</p></div>${beard}${DISCLAIMER}`;
+}
+
+function renderColors(R, el) {
+  const grid = (arr) => `<div class="pal-grid">${arr.map((c) => `<figure><i style="background:${c.h}"></i>${c.n}</figure>`).join('')}</div>`;
+  const i = R.season.info;
+  const contrast = { high: 'Your colouring has strong contrast, so pair light with dark (white shirt, dark trousers) and choose bold, clear colours.', medium: 'Medium contrast: most combinations work, with a moderate difference between top and bottom.', low: 'Your colouring is soft and low-contrast, so tonal outfits (similar shades together) look the most harmonious on you.' }[i.contrastLevel];
+  el.innerHTML = `<h2>${R.season.name}</h2><p class="muted">${R.season.blurb}</p>
+    <h3 class="section-title">Your best colours</h3><div class="card">${grid(R.season.best)}</div>
+    <h3 class="section-title">Your neutrals</h3><div class="card">${grid(R.season.neutrals)}<p class="muted small" style="margin-top:10px">Build the base of your wardrobe (trousers, coats, shoes, bags) from these.</p></div>
+    <h3 class="section-title">Use with care near the face</h3><div class="card">${grid(R.season.avoid)}</div>
+    <div class="card"><h3>Metals</h3><p>${R.accessories.metalNote}</p></div>
+    <div class="card"><h3>Contrast</h3><p>${contrast}</p></div>
+    <div class="card"><h3>How we worked it out</h3><dl class="kv"><dt>Undertone</dt><dd>${cap(i.temp)}${i.lean ? ' (neutral, leaning)' : ''}</dd><dt>Depth</dt><dd>${cap(i.value)}</dd><dt>Clarity</dt><dd>${{ bright: 'Bright', clear: 'Clear', soft: 'Soft' }[i.clarity]}</dd></dl></div>
+    <p class="muted small">Want to test a specific colour against your face? Open the Try-on tab.</p>${DISCLAIMER}`;
+}
+
+function renderOutfits(R, el) {
+  const out = R.outfits.map((o) => `<div class="card"><p class="eyebrow">${o.occasion}</p><h3>${o.title}</h3>
+    ${o.pieces.map((p) => `<div class="piece"><span class="dot" style="background:${p.color.h}"></span><div class="t"><b>${p.item}</b><small>${p.slot} · ${p.color.n}</small></div></div>`).join('')}
+    <div class="note">${o.note}</div></div>`).join('');
+  const A = R.accessories;
+  const acc = [['Glasses', `${A.glasses.styles.map((s) => s.name).join(', ')}. ${A.glasses.note} Frame colours: ${A.glasses.frameColors.join(', ')}.`], ['Metals', A.metalNote], ['Watch', A.watch], ['Bag', A.bag], ['Belt', A.belt], ['Jewellery', A.jewelry], ['Scarf / tie', A.scarf], ['Hats', A.hat], ...(A.earrings ? [['Earrings', A.earrings]] : [])]
+    .map(([k, v]) => `<div class="rec"><b>${k}</b><span>${v}</span></div>`).join('');
+  const bo = R.body, fb = R.bodyFallback;
+  const bodyHtml = bo
+    ? `<h3 class="section-title">Fit &amp; your body</h3><div class="card"><p class="eyebrow">${bo.name}</p><p class="muted">${bo.blurb}</p>${rec([['Go for', bo.do.join('. ')], ['Skip', bo.avoid.join('. ')]])}<p>${bo.build}</p>${bo.height ? `<p>${bo.height}</p>` : ''}${bo.proportion ? `<p>${bo.proportion}</p>` : ''}</div>`
+    : `<h3 class="section-title">Fit</h3><div class="card"><p>${fb.build}</p>${fb.height ? `<p>${fb.height}</p>` : ''}${fb.proportion ? `<p>${fb.proportion}</p>` : ''}<p class="muted small">Add your chest/bust, waist and hip measurements (Edit my details, step 5) for body-shape advice.</p></div>`;
+  el.innerHTML = `<h2>Outfits &amp; accessories</h2><p class="muted">${R.personality.primary.name} style in your ${R.season.name} colours. Fabrics to look for: ${R.personality.primary.fabrics.toLowerCase()}.</p>${out}
+    <h3 class="section-title">Accessories</h3><div class="card">${acc}</div>${bodyHtml}${DISCLAIMER}`;
+}
+
+/* ---------- Try-on ---------- */
+const FRAME_COLORS = [['black', 'Black', '#16161a'], ['tortoise', 'Tortoise', '#7a4b25'], ['brown', 'Brown', '#4b2f22'], ['gold', 'Gold', '#c9a24b'], ['silver', 'Silver', '#b8bcc4'], ['navy', 'Navy', '#1d2b4f']];
+const tryState = { style: null, frame: null, custom: null };
+function renderTryOn(R, el) {
+  if (!S.photo || !S.lm) {
+    el.innerHTML = `<h2>Try-on</h2><div class="card"><p>Try glasses and test colours against your own face. This needs a photo, and we never keep photos between visits.</p><button class="btn primary" id="btnAddPhoto">Scan my face</button></div>`;
+    $('btnAddPhoto').onclick = () => { S.step = 2; showScreen('wizard'); renderStep(); };
+    return;
+  }
+  const recStyles = R.accessories.glasses.styles.map((s) => s.key);
+  tryState.style = tryState.style || recStyles[0];
+  tryState.frame = tryState.frame || (R.season.temp === 'warm' ? 'tortoise' : 'black');
+  tryState.custom = tryState.custom || R.season.best[3].h;
+  el.innerHTML = `<h2>Try-on</h2>
+    <h3 class="section-title">Glasses</h3>
+    <canvas id="glassCanvas" class="tryon-canvas"></canvas>
+    <div class="chips" id="tStyle"></div>
+    <label class="field-label">Frame colour</label><div class="swatches" id="tFrame"></div>
+    <p class="muted small" id="glassNote"></p>
+    <h3 class="section-title">Colour drape</h3>
+    <p class="muted small">Stylists hold colours under your chin: the right ones brighten your skin and eyes; the wrong ones make you look tired. Pick any colour to test.</p>
+    <div class="drape-strip" id="drape"></div>
+    <div class="colour-input"><input type="color" id="customColor" value="${tryState.custom}" aria-label="Pick a colour to test"><span class="muted small">Pick any colour (a shirt, a tie…)</span></div>
+    <div class="verdict" id="verdict"></div>${DISCLAIMER}`;
+  const drawAll = () => { drawGlassesCanvas(); drawDrape(R); };
+  const styleOpts = Object.entries(GLASSES_STYLES).map(([k, n]) => [k, (recStyles.includes(k) ? '★ ' : '') + n]);
+  chipGroup($('tStyle'), styleOpts, tryState.style, (v) => { tryState.style = v; drawGlassesCanvas(); });
+  swatchGroup($('tFrame'), FRAME_COLORS, tryState.frame, (v) => { tryState.frame = v; drawGlassesCanvas(); }, true);
+  $('glassNote').textContent = `★ = recommended for your ${R.face.name.toLowerCase()} face. ${R.accessories.glasses.note}`;
+  $('customColor').oninput = (e) => { tryState.custom = e.target.value; drawDrape(R); };
+  drawAll();
+}
+
+function glassPath(g, style, a, b) {
+  g.beginPath();
+  switch (style) {
+    case 'round': g.ellipse(0, 0, a, a * 0.98, 0, 0, 7); break;
+    case 'oval': g.ellipse(0, 0, a, b * 0.85, 0, 0, 7); break;
+    case 'square': g.roundRect(-a, -a * 0.88, 2 * a, 1.76 * a, a * 0.18); break;
+    case 'rectangle': g.roundRect(-a, -b * 0.72, 2 * a, b * 1.44, b * 0.2); break;
+    case 'aviator':
+      g.moveTo(-a, -b * 0.55); g.quadraticCurveTo(0, -b * 1.25, a, -b * 0.55);
+      g.bezierCurveTo(a * 1.02, b * 0.7, a * 0.35, b * 1.15, 0, b * 1.15); g.bezierCurveTo(-a * 0.35, b * 1.15, -a * 1.02, b * 0.7, -a, -b * 0.55); g.closePath(); break;
+    case 'cateye':
+      g.moveTo(-a, -b * 0.4); g.quadraticCurveTo(-a * 0.3, -b * 0.95, a * 1.12, -b * 1.15);
+      g.quadraticCurveTo(a * 1.05, b * 0.35, a * 0.25, b * 0.85); g.quadraticCurveTo(-a * 0.95, b * 0.95, -a, -b * 0.4); g.closePath(); break;
+    default: g.ellipse(0, 0, a, b, 0, 0, 7);
+  }
+}
+function drawGlassesCanvas() {
+  const c = $('glassCanvas'); if (!c) return;
+  const k = Math.min(1, 900 / S.photo.width); c.width = Math.round(S.photo.width * k); c.height = Math.round(S.photo.height * k);
+  const g = c.getContext('2d'); g.drawImage(S.photo, 0, 0, c.width, c.height);
+  const lm = S.lm, w = c.width, h = c.height, pt = (i) => ({ x: lm[i].x * w, y: lm[i].y * h });
+  const mid = (p, q) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
+  const cA = mid(pt(L.LM.eyeOuterA), pt(L.LM.eyeInnerA)), cB = mid(pt(L.LM.eyeOuterB), pt(L.LM.eyeInnerB));
+  const eyeDist = Math.hypot(cB.x - cA.x, cB.y - cA.y), ang = Math.atan2(cB.y - cA.y, cB.x - cA.x), centre = mid(cA, cB);
+  const faceW = Math.hypot(pt(L.LM.cheekA).x - pt(L.LM.cheekB).x, pt(L.LM.cheekA).y - pt(L.LM.cheekB).y);
+  const a = eyeDist * 0.36, b = a * 0.8, lw = Math.max(2, a * 0.11);
+  const col = FRAME_COLORS.find((f) => f[0] === tryState.frame)[2];
+  g.save(); g.translate(centre.x, centre.y); g.rotate(ang);
+  g.strokeStyle = col; g.lineWidth = lw; g.lineJoin = 'round'; g.lineCap = 'round';
+  for (const sx of [-1, 1]) {
+    g.save(); g.translate(sx * eyeDist / 2, 0); g.scale(sx, 1);
+    glassPath(g, tryState.style, a, b); g.fillStyle = 'rgba(210,225,240,.16)'; g.fill(); g.stroke(); g.restore();
+  }
+  g.beginPath(); g.moveTo(-eyeDist / 2 + a, -b * 0.15); g.quadraticCurveTo(0, -b * 0.45, eyeDist / 2 - a, -b * 0.15); g.stroke();
+  g.lineWidth = lw * 0.8; for (const sx of [-1, 1]) { g.beginPath(); g.moveTo(sx * (eyeDist / 2 + a), -b * 0.25); g.lineTo(sx * faceW * 0.5, -b * 0.15); g.stroke(); }
+  g.restore();
+}
+function drawDrape(R) {
+  const strip = $('drape'); if (!strip) return;
+  const items = [...R.season.best.slice(0, 3).map((c) => ({ ...c, tag: 'Your colour' })), { ...R.season.avoid[0], tag: 'Use with care' }, { n: 'Your pick', h: tryState.custom, tag: 'Test colour' }];
+  strip.innerHTML = '';
+  for (const it of items) {
+    const f = document.createElement('figure'); const c = document.createElement('canvas'); c.width = 236; c.height = 296; const g = c.getContext('2d');
+    const r = drawCrop(g, 236, 296, S.photo, S.lm, 2.0);
+    const chinY = (S.lm[L.LM.chin].y * S.photo.height - r.sy) / r.sh * 296, y0 = Math.min(280, chinY + 296 * 0.1);
+    g.fillStyle = it.h; g.beginPath(); g.moveTo(0, 296); g.lineTo(0, y0 + 40); g.quadraticCurveTo(40, y0 + 12, 84, y0); g.quadraticCurveTo(118, y0 + 30, 152, y0); g.quadraticCurveTo(196, y0 + 12, 236, y0 + 40); g.lineTo(236, 296); g.closePath(); g.fill();
+    f.append(c); f.insertAdjacentHTML('beforeend', `<div class="tag">${it.n}</div>${it.tag}`); strip.append(f);
+  }
+  const sc = L.scoreColor(tryState.custom, R.season.name);
+  $('verdict').className = `verdict ${sc.tone}`;
+  $('verdict').innerHTML = `Your pick: ${sc.verdict}<br><span class="muted small" style="font-weight:400">Match score ${sc.score}/100 · closest palette colour: ${sc.nearest.n}</span>`;
+}
+
+/* ---------- Boot ---------- */
+showScreen('welcome');
+if (DEMO && new URLSearchParams(location.search).get('go') === 'results') {
+  // Test hook: jump straight to a populated results screen with a synthetic face
+  S.step = 2; showScreen('wizard'); renderStep(); $('btnDemo').click();
+  P.quiz.answers = [0, 2, 2, 1]; P.quiz.setting = 'smart'; P.body = { chest: 100, waist: 85, hips: 98 }; P.heightCm = 178; P.done = true;
+  showResults('look');
+}
