@@ -1,0 +1,7 @@
+_test/
+raw/*
+!raw/.gitkeep
+approved/*
+!approved/.gitkeep
+assets/*
+!assets/.gitkeep
