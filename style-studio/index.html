@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Style Studio</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Your personal stylist: face shape, colour season, hair, beard, outfits and accessories. Private and on-device.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Style Studio">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#f7f4ef" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141316" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="brand"><img src="icons/icon.svg" alt="" width="30" height="30"><span>Style Studio</span></div>
+    <div class="top-actions">
+      <button id="btnRestart" class="icon-btn" aria-label="Start over" title="Start over" hidden>↺</button>
+      <button id="btnTheme" class="icon-btn" aria-label="Theme: auto" title="Theme">◐</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- WELCOME -->
+    <section id="welcome" class="screen">
+      <div class="card hero">
+        <p class="eyebrow">Your personal stylist</p>
+        <h1>Find the look that is unmistakably you.</h1>
+        <p class="muted">We read your face shape, skin tone and colouring, then recommend the haircut, beard, colour palette, outfits and accessories a stylist would choose for you.</p>
+      </div>
+      <ul class="feature-list">
+        <li><b>Face shape &amp; features</b><span>Hair, beard and glasses that balance your proportions</span></li>
+        <li><b>Colour season</b><span>Your best (and worst) colours, tested against your own skin</span></li>
+        <li><b>Body &amp; personality</b><span>Fit, outfits and accessories that suit how you want to be seen</span></li>
+      </ul>
+      <button id="btnStart" class="btn big primary">Start my style analysis</button>
+      <p class="privacy">🔒 Everything runs on your phone. Photos are never uploaded or stored.</p>
+      <button id="btnContinue" class="btn secondary" hidden>View my saved style profile</button>
+    </section>
+
+    <!-- WIZARD -->
+    <section id="wizard" class="screen" hidden>
+      <div class="progress"><span id="stepLabel">Step 1 of 5</span><div class="bar"><i id="barFill"></i></div></div>
+
+      <div class="step" id="step1">
+        <h2>About you</h2>
+        <p class="muted">This tailors the advice, not who you are.</p>
+        <label class="field-label">I want advice for</label>
+        <div class="chips" id="cPresentation"></div>
+        <label class="field-label">Hair texture</label>
+        <div class="chips" id="cTexture"></div>
+        <label class="field-label">Hair density</label>
+        <div class="chips" id="cDensity"></div>
+        <div id="growthWrap">
+          <label class="field-label">Facial hair growth</label>
+          <div class="chips" id="cGrowth"></div>
+        </div>
+        <label class="field-label">Build</label>
+        <div class="chips" id="cBuild"></div>
+        <label class="field-label" for="inHeight">Height</label>
+        <div class="inline">
+          <input id="inHeight" type="number" inputmode="decimal" min="100" max="250" placeholder="e.g. 175">
+          <div class="chips tight" id="cUnit"></div>
+        </div>
+      </div>
+
+      <div class="step" id="step2" hidden>
+        <h2>Face scan</h2>
+        <p class="muted">Face the light, remove glasses, pull hair off your forehead, and keep a neutral expression.</p>
+
+        <div id="scanStart">
+          <button id="btnCamera" class="btn big primary">Use my camera</button>
+          <button id="btnUpload" class="btn secondary">Upload a photo</button>
+          <input id="fileFace" type="file" accept="image/*" hidden>
+          <button id="btnDemo" class="btn secondary" hidden>Use demo face</button>
+          <button id="btnSkipScan" class="btn link">Skip, I'll enter it manually</button>
+        </div>
+
+        <div id="scanCam" hidden>
+          <div class="stage" id="stage">
+            <video id="video" playsinline muted autoplay></video>
+            <div class="guide" id="guide"></div>
+            <div class="pill" id="camMsg">Starting camera…</div>
+          </div>
+          <div class="row">
+            <button id="btnCapture" class="btn big primary" disabled>Capture</button>
+            <button id="btnCamCancel" class="btn secondary">Cancel</button>
+          </div>
+        </div>
+
+        <div id="scanDone" hidden>
+          <div class="preview"><canvas id="previewCanvas"></canvas></div>
+          <p id="scanSummary" class="muted"></p>
+          <button id="btnRetake" class="btn secondary">Retake or choose another photo</button>
+        </div>
+        <p id="scanError" class="error" role="alert" hidden></p>
+        <p id="scanBusy" class="muted" hidden>Analysing…</p>
+      </div>
+
+      <div class="step" id="step3" hidden>
+        <h2>Check what we found</h2>
+        <p class="muted">Cameras and lighting are imperfect. Adjust anything that looks wrong; your results update instantly.</p>
+        <div class="card" id="detectedCard"></div>
+        <label class="field-label">Face shape</label>
+        <div class="chips" id="cShape"></div>
+        <label class="field-label">Skin tone</label>
+        <div class="swatches" id="cSkin"></div>
+        <label class="field-label">Skin undertone <button class="mini" id="btnUndertoneHelp" type="button">?</button></label>
+        <div class="chips" id="cUndertone"></div>
+        <p id="undertoneHelp" class="muted small" hidden>Quick check: look at the veins on your inner wrist in daylight. Green-ish: warm. Blue/purple-ish: cool. Both: neutral. Silver flatters cool, gold flatters warm.</p>
+        <label class="field-label">Natural hair colour</label>
+        <div class="swatches" id="cHair"></div>
+        <label class="field-label">Eye colour</label>
+        <div class="swatches" id="cEye"></div>
+        <div class="card season-preview" id="seasonPreview"></div>
+      </div>
+
+      <div class="step" id="step4" hidden>
+        <h2>Your style personality</h2>
+        <p class="muted">There are no wrong answers; go with your gut.</p>
+        <div id="quizBox"></div>
+        <label class="field-label">Where do you spend most of your week?</label>
+        <div class="chips" id="cSetting"></div>
+      </div>
+
+      <div class="step" id="step5" hidden>
+        <h2>Body &amp; proportions</h2>
+        <p class="muted">Optional, but it unlocks fit advice. Measure round the fullest part of each with a soft tape.</p>
+        <div class="inline wrap">
+          <label class="num"><span id="lblChest">Chest</span><input id="inChest" type="number" inputmode="decimal" min="40" max="200"></label>
+          <label class="num"><span>Waist</span><input id="inWaist" type="number" inputmode="decimal" min="40" max="200"></label>
+          <label class="num"><span>Hips</span><input id="inHips" type="number" inputmode="decimal" min="40" max="200"></label>
+        </div>
+        <p class="muted small">In <span id="unitLabel">cm</span>. Leave blank to skip.</p>
+        <div class="card">
+          <h3>Torso-to-leg proportion (optional)</h3>
+          <p class="muted small">Upload a full-length photo standing straight, feet visible. We measure your proportions on your phone and the photo is not kept.</p>
+          <button id="btnBodyPhoto" class="btn secondary">Add full-body photo</button>
+          <input id="fileBody" type="file" accept="image/*" hidden>
+          <p id="bodyResult" class="muted small"></p>
+          <p id="bodyError" class="error" role="alert" hidden></p>
+        </div>
+      </div>
+
+      <div class="nav-row">
+        <button id="btnBack" class="btn secondary">Back</button>
+        <button id="btnNext" class="btn primary">Next</button>
+      </div>
+    </section>
+
+    <!-- RESULTS -->
+    <section id="results" class="screen" hidden>
+      <div id="tab-look" class="tab"></div>
+      <div id="tab-hair" class="tab" hidden></div>
+      <div id="tab-colors" class="tab" hidden></div>
+      <div id="tab-outfits" class="tab" hidden></div>
+      <div id="tab-tryon" class="tab" hidden></div>
+    </section>
+  </main>
+
+  <nav id="tabbar" class="tabbar" hidden>
+    <button data-tab="look" class="on"><i>✦</i><span>Look</span></button>
+    <button data-tab="hair"><i>✂</i><span>Hair</span></button>
+    <button data-tab="colors"><i>◍</i><span>Colours</span></button>
+    <button data-tab="outfits"><i>◈</i><span>Outfits</span></button>
+    <button data-tab="tryon"><i>◎</i><span>Try-on</span></button>
+  </nav>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

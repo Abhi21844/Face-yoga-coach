@@ -1,0 +1,17 @@
+{
+  "name": "Style Studio",
+  "short_name": "Style Studio",
+  "description": "A private, on-device personal stylist: face shape, colour season, hair, beard, outfits and accessories.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f7f4ef",
+  "theme_color": "#1c1a19",
+  "categories": ["lifestyle", "shopping"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
