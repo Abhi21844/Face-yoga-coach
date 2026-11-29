@@ -4,7 +4,7 @@ import {
   HAIR, HAIR_TEXTURE, HAIR_DENSITY, HAIR_COLOR_BY_FAMILY, BEARD, BEARD_JAW, BEARD_GROWTH,
   GLASSES, GLASSES_STYLES, HATS, EARRINGS, SEASONS, HAIR_COLORS, EYE_COLORS,
   ARCHETYPES, QUIZ, BODY_TYPES, BUILD, HEIGHT_NOTES, PROPORTION_NOTES, FACE_SHAPES,
-  WHATIF,
+  WHATIF, an, HAIR_THINNING_MEN,
 } from './data.js';
 
 /* ---------- Face landmarks (MediaPipe Face Landmarker, 478 points) ---------- */
@@ -49,6 +49,13 @@ export function classifyFaceShape(m) {
   return { shape, jawStrength };
 }
 
+// A photo that is rotated, upside down or turned away gives meaningless measurements.
+export function photoUsable(m) {
+  const roll = ((m.roll + 180) % 360) - 180;
+  if (Math.abs(roll) > 25) return { ok: false, msg: 'That photo looks rotated or tilted. Turn it upright and try again.' };
+  if (Math.abs(m.yaw) > 0.2) return { ok: false, msg: 'Your face is turned too far to the side. Use a photo looking straight at the camera.' };
+  return { ok: true, msg: '' };
+}
 // Live capture guidance. `luma` = {a, b} average brightness (0-255) of the two cheek patches.
 export function captureQuality(m, luma) {
   if (!m) return { ok: false, msg: 'Looking for your face…' };
@@ -146,39 +153,57 @@ export const suggestEye = (rgb) => (rgb ? nearest(EYE_COLORS, rgb) : 'brown');
 
 export const UNDERTONE_T = { cool: 50, warm: 60 }; // skin hue angle in Lab (degrees)
 export function undertoneFromLab(lab) {
-  const h = labHue(lab);
+  const h = ((labHue(lab) + 180) % 360) - 180; // -180..180 so a pink-blue cast (e.g. 312) counts as cool
   if (h < UNDERTONE_T.cool) return 'cool';
   if (h > UNDERTONE_T.warm) return 'warm';
   return 'neutral';
 }
 
 /* ---------- Season (12-season colour analysis) ---------- */
-const SEASON_TABLE = {
-  warm: { 'light/bright': 'Bright Spring', 'light/clear': 'Light Spring', 'light/soft': 'Light Spring', 'medium/bright': 'Bright Spring', 'medium/clear': 'True Spring', 'medium/soft': 'Soft Autumn', 'deep/bright': 'Deep Autumn', 'deep/clear': 'Deep Autumn', 'deep/soft': 'True Autumn' },
-  cool: { 'light/bright': 'Bright Winter', 'light/clear': 'Light Summer', 'light/soft': 'Light Summer', 'medium/bright': 'Bright Winter', 'medium/clear': 'True Winter', 'medium/soft': 'True Summer', 'deep/bright': 'Deep Winter', 'deep/clear': 'Deep Winter', 'deep/soft': 'Soft Summer' },
-};
-export function pickSeason({ skinLab, undertone, hairId, eyeId, depth: depthOverride }) {
+function seasonFor(temp, value, clarity, chroma) {
+  const soft = chroma < 21;
+  if (temp === 'warm') {
+    if (value === 'light') return clarity === 'bright' ? 'Bright Spring' : 'Light Spring';
+    if (value === 'medium') return clarity === 'bright' ? 'Bright Spring' : clarity === 'clear' ? 'True Spring' : (soft ? 'Soft Autumn' : 'True Autumn');
+    return soft ? 'True Autumn' : 'Deep Autumn';
+  }
+  if (value === 'light') return clarity === 'bright' ? 'Bright Winter' : 'Light Summer';
+  if (value === 'medium') return clarity === 'bright' ? 'Bright Winter' : clarity === 'clear' ? 'True Winter' : (soft ? 'Soft Summer' : 'True Summer');
+  return soft ? 'Soft Summer' : 'Deep Winter';
+}
+// Grey and white hair are not a person's natural colouring, so they never drive the season.
+const natural = (id) => (id === 'grey' || id === 'white' ? 'brown' : id);
+function classify({ skinLab, undertone, hairId, eyeId, depth: depthOverride }) {
+  hairId = natural(hairId);
   const hairHex = (HAIR_COLORS.find((x) => x.id === hairId) || HAIR_COLORS[2]).hex;
   const eyeHex = (EYE_COLORS.find((x) => x.id === eyeId) || EYE_COLORS[1]).hex;
   const hairL = hexToLab(hairHex).L, eyeL = hexToLab(eyeHex).L;
   const depthScore = 0.5 * skinLab.L + 0.35 * hairL + 0.15 * eyeL;
-  const value = depthOverride || (depthScore >= 58 ? 'light' : depthScore <= 38 ? 'deep' : 'medium');
-  const contrast = skinLab.L - hairL;
-  const contrastLevel = contrast >= 45 ? 'high' : contrast >= 28 ? 'medium' : 'low';
+  const value = depthOverride || (depthScore >= 58 ? 'light' : depthScore <= 42 ? 'deep' : 'medium');
+  const contrast = (skinLab.L - Math.min(hairL, skinLab.L)) / Math.max(skinLab.L, 1); // relative, so deep skin is judged fairly
+  const contrastLevel = contrast >= 0.7 ? 'high' : contrast >= 0.45 ? 'medium' : 'low';
   const chroma = labChroma(skinLab);
-  const clarity = contrast >= 52 || chroma >= 32 ? 'bright' : contrast >= 38 || chroma >= 26 ? 'clear' : 'soft';
-  // Neutral undertone: lean by hue + hair + eye warmth
-  let temp = undertone;
-  let lean = null;
+  const clarity = contrast >= 0.75 || chroma >= 32 ? 'bright' : contrast >= 0.55 || chroma >= 26 ? 'clear' : 'soft';
+  let temp = undertone, lean = null;
   if (undertone === 'neutral') {
     const hairW = (HAIR_COLORS.find((x) => x.id === hairId) || {}).warm || 0;
     const eyeW = (EYE_COLORS.find((x) => x.id === eyeId) || {}).warm || 0;
     const score = (labHue(skinLab) - 55) / 5 + hairW * 0.6 + eyeW * 0.4;
-    temp = score >= 0 ? 'warm' : 'cool';
-    lean = temp;
+    temp = score >= 0 ? 'warm' : 'cool'; lean = temp;
   }
-  const season = SEASON_TABLE[temp][`${value}/${clarity}`];
-  return { season, temp, value, clarity, contrast, contrastLevel, lean, depthScore };
+  return { season: seasonFor(temp, value, clarity, chroma), temp, value, clarity, contrast, contrastLevel, lean, depthScore, chroma };
+}
+// A photo is never exact: nudge exposure, white balance and saturation and see whether the answer holds.
+export function pickSeason(input) {
+  const base = classify(input);
+  const { L, a, b } = input.skinLab, ang = (labHue(input.skinLab) * Math.PI) / 180, c = labChroma(input.skinLab);
+  const tries = [{ L: L - 5 }, { L: L + 5 }, { h: ang - 0.1 }, { h: ang + 0.1 }, { c: c * 0.85 }, { c: c * 1.15 }].map((t) => {
+    const cc = t.c ?? c, hh = t.h ?? ang;
+    return classify({ ...input, skinLab: { L: t.L ?? L, a: cc * Math.cos(hh), b: cc * Math.sin(hh) } }).season;
+  });
+  const counts = {}; for (const s of tries) if (s !== base.season) counts[s] = (counts[s] || 0) + 1;
+  const alts = Object.entries(counts).filter(([, n]) => n >= 2).sort((x, y) => y[1] - x[1]).map(([s]) => s);
+  return { ...base, tentative: alts.length > 0, alternatives: alts.slice(0, 2) };
 }
 
 // How well does any colour suit this season? (used by the colour tester)
@@ -280,9 +305,9 @@ export function buildOutfits(p, seasonName, archKey) {
     mix:   { top: 'Crisp shirt or fine knit', bottom: 'Tailored trousers', layer: 'Structured blazer', shoes: 'Leather loafers', extra: 'Pocket square, scarf or tie' },
   }[set];
   const eve = {
-    men:   { top: 'Fine-gauge knit or fitted dark shirt', bottom: 'Slim dark trousers', layer: 'Leather jacket or unstructured blazer', shoes: 'Chelsea boots', extra: 'A good watch' },
+    men:   { top: 'Fine-gauge knit or fitted shirt', bottom: 'Slim trousers', layer: 'Leather jacket or unstructured blazer', shoes: 'Chelsea boots', extra: 'A good watch' },
     women: { top: 'Silk cami or draped top', bottom: 'Satin skirt or tailored trousers (or a dress in one deep colour)', layer: 'Sharp blazer or leather jacket', shoes: 'Heels or ankle boots', extra: 'Statement jewellery' },
-    mix:   { top: 'Fine knit or silk shirt', bottom: 'Slim dark trousers', layer: 'Sharp jacket', shoes: 'Boots', extra: 'Statement accessory' },
+    mix:   { top: 'Fine knit or silk shirt', bottom: 'Slim trousers', layer: 'Sharp jacket', shoes: 'Boots', extra: 'Statement accessory' },
   }[set];
 
   const piece = (slot, item, c) => ({ slot, item, color: c });
@@ -319,7 +344,7 @@ export function buildAccessories(p, seasonName, archKey, faceShape) {
   const frameColors = warm ? ['Tortoiseshell', 'Warm brown', 'Gold or bronze metal'] : ['Black', 'Navy', 'Silver or gunmetal metal'];
   return {
     metals: S.metals,
-    metalNote: `${S.metals.join(' or ')} flatter your ${S.temp} undertone. Avoid ${warm ? 'cold, shiny silver' : 'yellow gold'} near your face.`,
+    metalNote: `${S.metals.join(' or ')} flatter your ${S.temp} undertone.${S.metals.some((m) => /silver|platinum|white/i.test(m)) && warm ? '' : warm ? ' Avoid cold, shiny silver near your face.' : S.metals.some((m) => /gold|copper|bronze/i.test(m)) ? '' : ' Avoid yellow gold near your face.'}`,
     glasses: { styles: frames.styles.map((s) => ({ key: s, name: GLASSES_STYLES[s] })), note: frames.note, frameColors },
     watch: `${A.accessories.watch} (strap in ${strap})`,
     bag: A.accessories.bag,
@@ -340,7 +365,7 @@ export function deriveResults(p) {
   const seasonInfo = pickSeason({ skinLab, undertone: p.colors.undertone, hairId: p.colors.hair, eyeId: p.colors.eye, depth: p.colors.depthOverride || null });
   const q = scoreQuiz(p.quiz.answers, p.quiz.setting);
   const sets = p.presentation === 'mix' ? ['men', 'women'] : [p.presentation];
-  const hair = sets.map((s) => ({ set: s, ...HAIR[s][shape] }));
+  const hair = p.density === 'bald' ? [] : sets.map((s) => ({ set: s, ...((s === 'men' && ['thinning', 'receding'].includes(p.density)) ? HAIR_THINNING_MEN : HAIR[s][shape]) }));
   const showBeard = (p.presentation !== 'women') && p.growth !== 'none';
   const beard = p.presentation === 'women' ? null : {
     ...BEARD[shape], jawNote: BEARD_JAW[p.face.jawStrength], growthNote: BEARD_GROWTH[p.growth || 'medium'].note, show: showBeard,
@@ -400,7 +425,7 @@ export function eyeTilt(lm, w, h) {
   return { tiltA: A, tiltB: B, avg, level: avg < OBS_T.tiltDown ? 'downturned' : avg > OBS_T.tiltUp ? 'upturned' : 'neutral' };
 }
 // Thresholds are rough starting points (not calibrated on a large set of faces).
-export const OBS_T = { tiltDown: 1, tiltUp: 5, circleMild: 6, circleStrong: 12, texSmooth: 0.012, texNatural: 0.03, symSlight: 0.012, symNoticeable: 0.025 };
+export const OBS_T = { tiltDown: -1, tiltUp: 6, circleMild: 6, circleStrong: 12, texSmooth: 0.01, texNatural: 0.045, symSlight: 0.012, symNoticeable: 0.025 };
 
 // Under-eye darkness vs the cheek (CIE L* difference). Shadows from overhead light also raise this.
 export function darkCircles(data, w, h, lm, m) {
@@ -458,39 +483,39 @@ export function stylistScript(R, p) {
   const o = p.obs || null;
   const S = [];
   const add = (id, title, lines) => lines.length && S.push({ id, title, lines });
-  add('intro', 'Hello', [`Hi, I'm ${STYLIST_NAME}, your personal stylist.`, "Let me take a proper look at you. I'll be honest about what is working and what we can improve, and then show you how I would style you."]);
+  add('intro', 'Hello', [`Hi, I'm ${STYLIST_NAME}, your personal stylist.`, "Let me take a proper look at you. I will tell you what I see and how I would style you."]);
 
-  const jaw = { strong: 'Your jawline is strong, which is a real asset. We will show it off.', soft: 'Your jawline is on the softer side, so we will use grooming and cut to add definition.', medium: 'Your jawline is nicely defined without being harsh.' }[R.face.jawStrength];
-  add('face', 'Your face', [`You have a ${R.face.name.toLowerCase()} face. ${R.face.blurb}`, jaw]);
+  const jaw = { strong: 'Your jawline is strong, which is a real asset. We will show it off.', soft: 'Your jawline is on the softer side, which gives you flexibility. A beard or the right cut can add structure if you want it.', medium: 'Your jawline is nicely defined without being harsh.' }[R.face.jawStrength];
+  add('face', 'Your face', [`You have ${an(R.face.name.toLowerCase())} face. ${R.face.blurb}`, jaw]);
 
   if (o) {
     const eyes = [];
     if (o.eyes) {
-      if (o.eyes.level === 'downturned') eyes.push('Now your eyes. They have a gentle downward tilt, which can read as soft or a little tired.', 'It is very fixable. Keep the outer end of your brows lifted and neat, avoid brows that slope down at the tail, and choose glasses with a strong top line or an upswept shape.', 'A bit more sleep and a light eye cream also make the area look more awake.');
+      if (o.eyes.level === 'downturned') eyes.push('Now your eyes. They have a soft, gentle shape, which is a lovely, approachable feature.', 'If you want to lift the look, keep the outer ends of your brows neat and slightly raised, and try glasses with a strong top line or an upswept shape.');
       else if (o.eyes.level === 'upturned') eyes.push('Your eyes have a lifted outer corner, which gives you an alert, confident look. Keep your brows neat and do not flatten that lift.');
       else eyes.push('Your eyes sit nicely level, a balanced and friendly shape that suits almost any frame.');
     }
     if (o.circles) {
-      if (o.circles.level === 'pronounced') eyes.push('I can see noticeable dark circles under your eyes.', 'Sleep, water and daily sunscreen make the biggest difference. Add an eye cream with caffeine or vitamin C, and a peach-toned concealer on tired days.', 'Lighting can exaggerate shadows, so retake your photo facing a window to double check. If the darkness is new, on one side only, or very persistent, mention it to a doctor.');
+      if (o.circles.level === 'pronounced') eyes.push('There is some shadow under your eyes, which is very common. Lighting can make it look stronger, so retake your photo facing a window to double check.', 'Sleep, water and daily sunscreen help, and a light eye cream or a peach-toned concealer can soften it. If it is new, only on one side, or very persistent, a doctor can rule things out.');
       else if (o.circles.level === 'noticeable') eyes.push('There is a mild shadow under your eyes. Good sleep, water, sunscreen and a light eye cream will keep it in check.');
       else eyes.push('Under your eyes looks fresh, with little to no dark circles.');
     }
     add('eyes', 'Eyes', eyes);
     const skin = [];
     if (o.texture) {
-      if (o.texture.level === 'textured') skin.push('Your skin shows some visible texture.', 'A simple routine helps: a gentle cleanser, sunscreen every day, niacinamide in the morning, and a mild exfoliating acid once or twice a week. If you add retinol, start slowly at night.');
+      if (o.texture.level === 'textured') skin.push('Your skin shows a little texture in this photo, though cameras can exaggerate or hide it.', 'A simple routine goes a long way: gentle cleanser, moisturiser and sunscreen every day. For anything stronger, like retinol or exfoliating acids, ask a pharmacist or dermatologist first, especially if you are pregnant or have sensitive skin.');
       else if (o.texture.level === 'natural') skin.push('Your skin texture looks healthy and natural. Keep up daily sunscreen and moisturiser.');
       else skin.push('Your skin looks smooth and even. Phone cameras can soften skin a little, but the basics still apply: sunscreen daily and keep it moisturised.');
     }
-    if (o.symmetry && o.symmetry.level !== 'balanced') skin.push(`Your ${o.symmetry.higher} brow sits a little higher than the other. Everyone has this. Groom your brows to match the lower side, and a side part on that side can balance it.`);
+    if (o.symmetry && o.symmetry.level !== 'balanced') skin.push(`Your ${o.symmetry.higher} brow sits a little higher than the other. Everyone has this. Shape your brows so they look level, and a side part can balance it.`);
     add('skin', 'Skin and balance', skin);
   } else add('eyes', 'Eyes and skin', ['I did not get a photo scan, so I cannot comment on your eyes or skin. Do a face scan and I will give you a proper review.']);
 
   const s = R.season;
-  add('colour', 'Your colours', [`Your colour season is ${s.name}. ${s.blurb}`, `Your best colours are ${list(s.best.slice(0, 4).map((c) => c.n.toLowerCase()))}.`, `${cap1(list(s.metals.map(low)))} jewellery will flatter you. Keep ${list(s.avoid.map((c) => c.n.toLowerCase()))} away from your face.`]);
+  add('colour', 'Your colours', [`Your colour season is ${s.name}. ${s.blurb}`,...(s.info.tentative ? [`This one is a close call: you could also be ${list(s.info.alternatives)}. Check it in daylight and adjust your skin and hair colour if needed.`] : []), `Your best colours are ${list(s.best.slice(0, 4).map((c) => c.n.toLowerCase()))}.`, `${cap1(list(s.metals.map(low)))} jewellery will flatter you. Keep ${list(s.avoid.map((c) => c.n.toLowerCase()))} away from your face.`]);
 
-  const h = R.hair[0];
-  const hair = [`For your hair, my top pick is ${low(h.do[0][0])}. ${h.do[0][1]}`, `Another good option is ${low(h.do[1][0])}.`, `One thing to avoid: ${low(h.avoid[0])}`];
+  const h = R.hair[0], hair = [];
+  if (h) hair.push(`For your hair, my top pick is ${low(h.do[0][0])}. ${h.do[0][1]}`, `Another good option is ${low(h.do[1][0])}.`, `One thing to avoid: ${low(h.avoid[0])}`);
   if (R.densityNote) hair.push(R.densityNote);
   add('hair', 'Hair', hair);
 
@@ -501,9 +526,9 @@ export function stylistScript(R, p) {
 
   const e = R.outfits[0], piece = (slot) => e.pieces.find((x) => x.slot === slot);
   add('outfit', 'Your look', [`Your style is ${R.personality.primary.name.replace('The ', '').toLowerCase()}: ${R.personality.primary.tagline.toLowerCase()}`,
-    `For everyday, try ${low(piece('Top').item)} in ${piece('Top').color.n.toLowerCase()}, with ${low(piece('Bottom').item)} in ${piece('Bottom').color.n.toLowerCase()}.`,
+    `For everyday, try ${low(piece('Top').item).replace(/^oxford/, 'Oxford')} in ${piece('Top').color.n.toLowerCase()}, with ${low(piece('Bottom').item)} in ${piece('Bottom').color.n.toLowerCase()}.`,
     `Frames to try: ${list(R.accessories.glasses.styles.map((g) => g.name.toLowerCase()))}.`, R.accessories.watch + '.']);
-  add('close', 'The best version of you', ['That is the best version of you in a nutshell.', 'Ask me what you would like to try, like a fuller beard or shorter hair, and I will tell you how it would work on your face.']);
+  add('close', 'The best version of you', ['That is the best version of you in a nutshell.', `Ask me what you would like to try, like ${p.presentation === 'women' ? 'shorter or longer hair' : 'a long beard or different hair'}, and I will tell you how it would work on your face.`]);
   return S;
 }
 
@@ -511,13 +536,15 @@ export function stylistScript(R, p) {
 export function whatIf(kind, R, p) {
   const shape = R.face.shape, W = WHATIF[kind];
   if (!W) return [];
-  const lines = [W.intro(R.face.name.toLowerCase()), W[shape]];
-  if (kind === 'beardFull' || kind === 'beardStubble') {
+  const body = kind === 'hairLong' && p.presentation === 'men' && W.men ? W.men[shape] : W[shape];
+  const lines = [W.intro(R.face.name.toLowerCase()), body];
+  if (kind === 'beardFull' || kind === 'beardStubble' || kind === 'beardLong') {
     if (p.growth === 'patchy') lines.push('You mentioned patchy growth, so keep it short or grow it for four weeks before deciding.');
     if (R.face.jawStrength === 'strong') lines.push('With a strong jaw, keep it tight so it does not hide your best feature.');
     if (R.face.jawStrength === 'soft') lines.push('Your jaw is soft, so a beard will give you more definition. Keep the neckline sharp.');
   }
-  if (kind === 'hairShort' && p.density && ['thinning', 'receding'].includes(p.density)) lines.push('Short also suits thinning hair. It looks thicker than length does.');
+  if (kind === 'beardLong' && W.extra) lines.push(W.extra);
+  if ((kind === 'hairShort' || kind === 'hairLong') && p.density && ['thinning', 'receding'].includes(p.density)) lines.push(kind === 'hairShort' ? 'Short also suits thinning hair. It looks thicker than length does.' : 'With thinning hair, length can make the thin areas more obvious. Keep it neat and well cut.');
   if (kind === 'hairLong' && p.texture === 'coily') lines.push('With coily hair, length shrinks, so plan for a shape that works at its natural length.');
   return lines;
 }

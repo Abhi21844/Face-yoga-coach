@@ -5,6 +5,8 @@ A private, on-device personal stylist. It reads your face shape, skin tone and c
 Live path (GitHub Pages): `/style-studio/`. Install on iPhone with **Share → Add to Home Screen**.
 
 ## Privacy
+On a shared device (a store tablet), open the app with `?kiosk=1`: nothing is saved, "saved profile" is hidden, and it resets itself after 2 minutes idle. Results also have a "Finish and clear my data" button.
+
 Face and pose detection run in your browser with MediaPipe (the library comes from the jsDelivr CDN and the models from Google storage, downloaded once). Photos are never uploaded and never saved: only your answers and results go to `localStorage`.
 
 ## What it does

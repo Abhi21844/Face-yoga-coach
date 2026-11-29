@@ -66,7 +66,7 @@ test('every season is reachable', () => {
   const seen = new Set();
   const hairs = ['black', 'darkbrown', 'brown', 'lightbrown', 'blond', 'red', 'grey'];
   for (const hairId of hairs) for (const eyeId of ['darkbrown', 'hazel', 'blue']) for (const undertone of ['cool', 'warm'])
-    for (const skinL of [35, 45, 55, 62, 70, 78, 85]) for (const chroma of [14, 22, 30, 38]) {
+    for (const skinL of [30, 38, 45, 55, 62, 70, 78, 85]) for (const chroma of [14, 22, 30, 38]) {
       const ang = undertone === 'warm' ? 66 : 42;
       const skinLab = { L: skinL, a: chroma * Math.cos(ang * Math.PI / 180), b: chroma * Math.sin(ang * Math.PI / 180) };
       const r = L.pickSeason({ skinLab, undertone, hairId, eyeId });
@@ -253,12 +253,12 @@ test('stylist script: complete, readable, no placeholders', () => {
     const text = script.flatMap((s) => s.lines).join(' ');
     assert.ok(script.length >= 8, `${pres}/${shape}`);
     assert.doesNotMatch(text, /undefined|NaN|\[object|null/, `${pres}/${shape}`);
-    assert.match(text, /droop|downward tilt/i); assert.match(text, /dark circles/i); assert.match(text, /left brow/);
+    assert.match(text, /soft, gentle shape/); assert.match(text, /shadow under your eyes/i); assert.match(text, /left brow/);
   }
   // without a photo scan it says so instead of inventing observations
   const p = baseProfile(); const noObs = L.stylistScript(L.deriveResults(p), p).flatMap((s) => s.lines).join(' ');
   assert.match(noObs, /did not get a photo scan/);
-  assert.doesNotMatch(noObs, /dark circles/);
+  assert.doesNotMatch(noObs, /shadow under your eyes/);
 });
 
 test('what-if answers exist for every face shape and kind', () => {
@@ -268,4 +268,103 @@ test('what-if answers exist for every face shape and kind', () => {
     assert.ok(lines.length >= 2 && lines.every((l) => l && !/undefined/.test(l)), `${kind}/${shape}`);
   }
   assert.deepEqual(L.whatIf('nonsense', L.deriveResults(baseProfile()), baseProfile()), []);
+});
+
+/* ---------- fixes from the inspections ---------- */
+test('deep skin with black hair is never a Soft/muted season', () => {
+  for (const undertone of ['warm', 'cool']) for (const chroma of [22, 28, 34]) {
+    const ang = undertone === 'warm' ? 62 : 40;
+    const skinLab = { L: 32, a: chroma * Math.cos(ang * Math.PI / 180), b: chroma * Math.sin(ang * Math.PI / 180) };
+    const r = L.pickSeason({ skinLab, undertone, hairId: 'black', eyeId: 'darkbrown' });
+    assert.match(r.season, /Deep/, `${undertone}/${chroma} gave ${r.season}`);
+  }
+});
+
+test('grey or white hair does not change the season', () => {
+  const skinLab = L.rgbToLab(236, 190, 180);
+  const brown = L.pickSeason({ skinLab, undertone: 'cool', hairId: 'brown', eyeId: 'blue' });
+  assert.equal(L.pickSeason({ skinLab, undertone: 'cool', hairId: 'grey', eyeId: 'blue' }).season, brown.season);
+  assert.equal(L.pickSeason({ skinLab, undertone: 'cool', hairId: 'white', eyeId: 'blue' }).season, brown.season);
+});
+
+test('season confidence: borderline skin is flagged as tentative with alternatives', () => {
+  const clear = L.pickSeason({ skinLab: { L: 30, a: 12, b: 20 }, undertone: 'warm', hairId: 'black', eyeId: 'darkbrown' });
+  assert.equal(clear.tentative, false);
+  let tentative = 0;
+  for (const Lv of [56, 58, 60, 62]) { const r = L.pickSeason({ skinLab: { L: Lv, a: 12, b: 22 }, undertone: 'warm', hairId: 'brown', eyeId: 'brown' }); if (r.tentative) { tentative++; assert.ok(r.alternatives.length >= 1 && !r.alternatives.includes(r.season)); } }
+  assert.ok(tentative >= 1);
+});
+
+test('undertone: pink-blue hue that wraps past 300 degrees reads as cool, not warm', () => {
+  const a = 14, b = -12; // hue ~ 319 degrees
+  assert.equal(L.undertoneFromLab({ L: 70, a, b }), 'cool');
+});
+
+test('rotated or turned photos are rejected', () => {
+  assert.equal(L.photoUsable({ roll: 2, yaw: 0.01 }).ok, true);
+  assert.equal(L.photoUsable({ roll: 90, yaw: 0 }).ok, false);
+  assert.equal(L.photoUsable({ roll: 178, yaw: 0 }).ok, false);
+  assert.equal(L.photoUsable({ roll: -170, yaw: 0 }).ok, false);
+  assert.equal(L.photoUsable({ roll: 0, yaw: 0.3 }).ok, false);
+});
+
+test('bald and thinning men get sensible hair advice', () => {
+  const bald = L.deriveResults(baseProfile({ density: 'bald', face: { shape: 'round', jawStrength: 'medium' } }));
+  assert.deepEqual(bald.hair, []);
+  const text = L.stylistScript(bald, baseProfile({ density: 'bald', face: { shape: 'round', jawStrength: 'medium' } })).flatMap((s) => s.lines).join(' ');
+  assert.doesNotMatch(text, /quiff|pompadour/i); assert.doesNotMatch(text, /undefined/);
+  const thin = L.deriveResults(baseProfile({ density: 'thinning', face: { shape: 'round', jawStrength: 'medium' } }));
+  assert.match(thin.hair[0].do[0][0], /crop/i);
+  assert.doesNotMatch(JSON.stringify(thin.hair[0].do), /quiff|pompadour/i);
+});
+
+test('long beard and long hair answers per face shape, men-specific hair text', () => {
+  for (const shape of Object.keys(FACE_SHAPES)) {
+    const p = baseProfile({ face: { shape, jawStrength: 'medium' } });
+    const lb = L.whatIf('beardLong', L.deriveResults(p), p).join(' ');
+    assert.match(lb, /beard/i); assert.match(lb, /beard oil/); assert.doesNotMatch(lb, /undefined/);
+    const hm = L.whatIf('hairLong', L.deriveResults(p), p).join(' ');
+    const hw = L.whatIf('hairLong', L.deriveResults({ ...p, presentation: 'women' }), { ...p, presentation: 'women' }).join(' ');
+    assert.notEqual(hm, hw, `men's long hair advice should differ from the general text for ${shape}`);
+  }
+});
+
+test('grammar: "an oblong face", "an oval face" in scripts and what-ifs', () => {
+  for (const shape of ['oblong', 'oval']) {
+    const p = baseProfile({ face: { shape, jawStrength: 'medium' }, obs: null });
+    const R = L.deriveResults(p);
+    const all = [...L.stylistScript(R, p).flatMap((s) => s.lines), ...['beardFull', 'beardLong', 'beardStubble', 'cleanShaven', 'hairShort', 'hairLong'].flatMap((k) => L.whatIf(k, R, p))].join(' ');
+    assert.match(all, new RegExp(`an ${shape} face`)); assert.doesNotMatch(all, new RegExp(`\\ba ${shape}`));
+  }
+});
+
+test('women do not hear beard talk; metal advice never contradicts itself', () => {
+  const p = baseProfile({ presentation: 'women', body: { chest: 92, waist: 72, hips: 96 } });
+  const close = L.stylistScript(L.deriveResults(p), p).find((s) => s.id === 'close').lines.join(' ');
+  assert.doesNotMatch(close, /beard/i);
+  for (const name of Object.keys(SEASONS)) {
+    const A = L.buildAccessories({ presentation: 'men' }, name, 'classic', 'oval');
+    const avoidsSilver = /Avoid cold, shiny silver/.test(A.metalNote), hasSilver = SEASONS[name].metals.some((m) => /silver|platinum|white/i.test(m));
+    assert.ok(!(avoidsSilver && hasSilver), `${name}: ${A.metalNote}`);
+    const avoidsGold = /Avoid yellow gold/.test(A.metalNote), hasGold = SEASONS[name].metals.some((m) => /gold|copper|bronze/i.test(m));
+    assert.ok(!(avoidsGold && hasGold), `${name}: ${A.metalNote}`);
+  }
+});
+
+test('outfit item names never name a colour that the palette then contradicts', () => {
+  const colourWords = /\b(navy|white|black|camel|dark|ivory)\b/i;
+  for (const pres of ['men', 'women', 'mix']) for (const arch of Object.keys(ARCHETYPES)) {
+    const p = baseProfile({ presentation: pres });
+    const outs = L.buildOutfits({ ...p, contrastLevel: 'medium' }, 'Light Spring', arch);
+    for (const o of outs) for (const pc of o.pieces) assert.doesNotMatch(pc.item, colourWords, `${pres}/${arch}: ${pc.item}`);
+  }
+});
+
+test('Alex uses gentle wording about eyes, skin and jaw', () => {
+  const obs = { eyes: { level: 'downturned' }, circles: { level: 'pronounced' }, texture: { level: 'textured' }, symmetry: { level: 'noticeable', higher: 'left' } };
+  const p = baseProfile({ obs, face: { shape: 'round', jawStrength: 'soft' } });
+  const text = L.stylistScript(L.deriveResults(p), p).flatMap((s) => s.lines).join(' ');
+  assert.doesNotMatch(text, /tired|droop|sleep jab/i);
+  assert.match(text, /pharmacist or dermatologist/); assert.match(text, /pregnant/);
+  assert.match(text, /flexibility/);
 });
