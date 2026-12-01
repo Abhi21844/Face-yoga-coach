@@ -4,10 +4,14 @@ Read this together with the main `HANDOFF.md` and `STYLE_RULES.md` in the Drive 
 Owner: Abhishek Rai (@lazy_balak). Not a developer. Claude acts as strategist, editor and designer.
 
 ## 1. Result of this session
-- FINAL reel made: `drafts/droopy_eyes_FINAL.mp4` (1080x1920, 14.6 s, 30 fps, original colours, voice + soft music). Posting pack: `drafts/droopy_eyes_POSTING_PACK.txt` (caption, hashtags, pinned comment, cover, AI-label reminder).
+- FINAL reel made: `drafts/droopy_eyes_FINAL_original_colour.mp4` (720x1280 HEVC 10-bit HLG, 14.6 s, 30 fps, original HDR colours, voice + soft music) and `drafts/droopy_eyes_slowmo_CLEAN_no_text_original_colour.mp4` (slowed clip only, for CapCut). Posting pack: `drafts/droopy_eyes_POSTING_PACK.txt` (caption, hashtags, pinned comment, cover, AI-label reminder).
 - Abhishek uploads it HIMSELF as a trial reel and may edit in CapCut. Nothing was posted or scheduled by Claude.
 - Branch: `claude/handoff-documentation-review-0lr9fe` (drafts + `studio_tools/`).
 - Metricool check (1 Dec): the "Sad mouth corners" carousel (brand 7691000) shows PUBLISHED: https://www.instagram.com/p/DgZc0aUjf42/ . It was scheduled for 1:00 pm IST (he said "12 o'clock"). No other scheduled posts 30 Nov to 3 Dec.
+
+## 1b. COLOUR LESSON (most important technical fact)
+His iPhone .mov is HDR: HEVC 10-bit, HLG, BT.2020, Dolby Vision profile 8 (compatible with HLG). Decoding it to plain 8-bit SDR (jpg frames, h264 untagged) SHIFTS and WASHES OUT the colours; that was the "too bright / faded / colours changed" he complained about in earlier versions. The corrected final keeps the video in its ORIGINAL HDR colour: slowed clip made with ffmpeg (10-bit, tags kept), graphics drawn as transparent PNG layers converted sRGB -> HLG signal (LUT in `studio_tools/build16.py`), composited with ffmpeg `overlay`, encoded with libx265 10-bit, tags bt2020 / arib-std-b67 / bt2020nc. Verified: video pixel values match the original (mean difference about 1/1023). NEVER convert his clips to SDR/h264 or grade them. Use `droopy_eyes_FINAL_original_colour.mp4`, NOT `droopy_eyes_FINAL.mp4` (deleted, colour-shifted).
+His CapCut edit already has his look; he wants the raw look kept exactly.
 
 ## 2. What the final reel contains (timeline)
 0-2.3 s: his original clip + title "DROOPY EYELIDS?" + his before/after image at the bottom (ONLY here).
@@ -39,7 +43,7 @@ Voice: free offline Piper voice en_US-ryan-medium at NORMAL speed (lines: "Droop
 ## 5. Tools and environment (this session's container; /tmp is wiped between sessions)
 - Environment "Face-yoga-coach" allowed hosts added this session: `d8j0ntlcm91z4.cloudfront.net` (Higgsfield image host), `scontent-ord5-1/2.cdninstagram.com`. Pixabay key works (`PIXABAY_API_KEY`).
 - Installed per session (not persistent): faster-whisper, edge-tts (blocked), piper-tts + voice `en_US-ryan-medium` (works, free), mediapipe, fonttools, libegl1 (needed by mediapipe), Anton and Montserrat from npm `@fontsource` (convert .woff to .ttf with fontTools for PIL).
-- HyperFrames was NOT used; the edit is built in Python (PIL frames + ffmpeg). Scripts saved in `studio_tools/`: `build15_final.py` (layout/timeline), `lm.py` (face landmarks; the `lm_orig.json` file is for his droopy clip), `prod.py` (relight/background experiment, rejected). The slowed clip comes from `ffmpeg -vf "setpts=1.5*PTS,minterpolate=fps=30:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1"`.
+- HyperFrames was NOT used; the edit is built in Python (PIL frames + ffmpeg). Scripts saved in `studio_tools/`: `build16.py` (HDR-safe overlay layers; use this), `build15_final.py` (older SDR layout, do not use for output), `lm.py` (face landmarks; the `lm_orig.json` file is for his droopy clip), `prod.py` (relight/background experiment, rejected). The slowed clip comes from `ffmpeg -vf "setpts=1.5*PTS,minterpolate=fps=30:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1"`.
 - Credits: Higgsfield 0 (the before/after used the last 1.5). vidIQ about 3, refills to 150 on 29 Dec 2026. Do not spend credits without asking.
 - Assets in Drive HANDOFF_KIT: anat_lid.jpg, anat_eye.jpg, anat_under.jpg, hook_woman.jpg, bg_studio.jpg (do NOT use as background), calm_track.mp3. His droopy before/after image arrived in chat (not in Drive; re-ask if needed).
 
