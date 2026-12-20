@@ -9,6 +9,8 @@ Live path (GitHub Pages): `/fit-studio/`. Install on iPhone with **Share → Add
 |---|---|
 | Setup | Goal (build muscle, get stronger, lose fat, move & stretch, stay fit), level, equipment, days per week, minutes per workout, body weight |
 | Today | A generated session (warm-up, workout, optional finisher, cool-down) with sets, reps and rests. Shuffle for a different one. Splits follow your days: full body, upper/lower, push/pull/legs |
+| Train a muscle | On Today, pick Chest, Back, Shoulders, Arms, Legs, Glutes or Core. You get a whole workout for that muscle, mixing different kinds of movement (for chest: flat, incline and decline presses, flys, push-ups, dips) using only your equipment. Few exercises for your gear? It adds helper moves and says so |
+| Muscle map | Front and back body drawing on Today, in each exercise, and in the player. Main muscles glow bright, helpers dimmer. Chest exercises light the upper, mid or lower chest. The data only says "Chest", so that part is read from the exercise name (incline, decline) and is a guide, not exact science. The drawing is our own, not MoveKit's |
 | Library | All 697 exercises, searchable, filterable by muscle group, with an "only my equipment" switch |
 | Player | Big reps/timer, Set done, automatic rest ring (+15 s, skip), next-up preview, weight stepper, optional voice coach, screen stays awake |
 | Progress | Week streak, totals, estimated calories, workouts-per-week chart, history |
