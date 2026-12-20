@@ -1,2 +1,5 @@
 node_modules/
 .DS_Store
+
+# Licensed MoveKit clips must never be committed
+fit-studio/media/
