@@ -2,6 +2,7 @@ import * as L from './logic.js';
 import { MEDIA_MODE, videoUrl, posterUrl } from './config.js';
 import * as TR from './tracker.js';
 import { createCoach, explainError } from './camera.js';
+import { bodyMap, mapForExercise, mapForWorkout } from './bodymap.js';
 
 // ---------- storage (all on-device) ----------
 const store = {
@@ -9,7 +10,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode / full */ } },
   del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } },
 };
-const K = { profile: 'fit.profile', history: 'fit.history', loads: 'fit.loads', shuffle: 'fit.shuffle', voice: 'fit.voice', coach: 'fit.coach', sens: 'fit.sens' };
+const K = { profile: 'fit.profile', history: 'fit.history', loads: 'fit.loads', shuffle: 'fit.shuffle', voice: 'fit.voice', coach: 'fit.coach', sens: 'fit.sens', focus: 'fit.focus' };
 let cat = [], bySlug = new Map(), byId = new Map();
 let profile = store.get(K.profile, null);
 let history = store.get(K.history, []);
@@ -51,7 +52,9 @@ const eqSet = () => L.equipmentSet(profile?.gear || []);
 const todayPlan = () => {
   const sh = store.get(K.shuffle, { idx: -1, n: 0 });
   const n = sh.idx === history.length ? sh.n : 0;
-  return { plan: L.generateWorkout(cat, profile, history, { shuffle: n }), n };
+  const fc = store.get(K.focus, null);
+  if (fc && fc.idx === history.length && L.FOCUS_GROUPS.includes(fc.group)) return { plan: L.generateFocusWorkout(cat, profile, fc.group, history, { shuffle: n }), n, focus: fc.group };
+  return { plan: L.generateWorkout(cat, profile, history, { shuffle: n }), n, focus: '' };
 };
 
 // ---------- router ----------
@@ -93,7 +96,7 @@ function vStart() {
 
 // ---------- today ----------
 function vToday() {
-  const { plan, n } = todayPlan();
+  const { plan, n, focus } = todayPlan();
   const first = plan.items.find((i) => i.phase === 'main') || plan.items[0];
   if (!first) { view.innerHTML = '<div class="card"><h2>No exercises match</h2><p class="muted">Add equipment or raise your level in Me.</p></div>'; return; }
   const fe = byId.get(first.id);
@@ -105,7 +108,11 @@ function vToday() {
       <h1>${esc(plan.title)}</h1>
       <div class="stats"><div class="stat"><b>${plan.minutes}</b><span>minutes</span></div><div class="stat"><b>${plan.items.filter((i) => i.phase === 'main' || i.phase === 'finisher').length}</b><span>exercises</span></div><div class="stat"><b>~${plan.kcal}</b><span>kcal</span></div><div class="stat"><b>${wk}/${profile.days}</b><span>this week</span></div></div>
     </div></div>
-    ${groups.map(([k, label]) => { const its = plan.items.filter((i) => i.phase === k); return its.length ? `<div class="group">${label}</div><div class="card" style="padding:4px 16px"><ul class="list">${its.map((it) => { const e = byId.get(it.id); const ld = loads[it.id]; return `<li><a class="item" href="#/ex/${esc(e.s)}">${poster(e)}<div class="grow"><b>${esc(it.name)}</b><span>${esc(L.prescriptionLabel(it))}${L.usesLoad(it) && ld ? ` · last ${ld.load} kg` : ''}${it.kind === 'reps' && TR.trackerFor(e) ? ' · 📷 auto-count' : ''}</span></div></a></li>`; }).join('')}</ul></div>` : ''; }).join('')}
+    <div class="group" style="margin-top:4px">Train a muscle today</div>
+    <div class="chips" style="margin-bottom:12px"><button class="chip ${focus ? '' : 'on'}" data-act="focus" data-v="">Auto plan</button>${L.FOCUS_GROUPS.map((g) => `<button class="chip ${focus === g ? 'on' : ''}" data-act="focus" data-v="${g}">${g}</button>`).join('')}</div>
+    ${plan.limited ? `<p class="note">You have few ${esc(focus)} exercises with your equipment, so some moves here also work other muscles. Add gear in Me to unlock more.</p>` : ''}
+    <div class="card maprow">${mapForWorkout(plan.items.filter((i) => i.phase === 'main').map((i) => byId.get(i.id)), { height: 150 })}<div><p class="eyebrow">Muscles today</p><p class="small" style="margin:0 0 6px"><span class="dot main"></span> Main work<br><span class="dot help"></span> Helps</p><p class="muted small" style="margin:0">${focus ? 'Every exercise below hits your ' + esc(focus.toLowerCase()) + ' from a different angle.' : 'Tap a muscle above to build a whole workout for it.'}</p></div></div>
+    ${groups.map(([k, label]) => { const its = plan.items.filter((i) => i.phase === k); return its.length ? `<div class="group">${label}</div><div class="card" style="padding:4px 16px"><ul class="list">${its.map((it) => { const e = byId.get(it.id); const ld = loads[it.id]; return `<li><a class="item" href="#/ex/${esc(e.s)}">${poster(e)}<div class="grow"><b>${esc(it.name)}</b><span>${it.variation && focus ? `<em class="tag">${esc(focus === 'Chest' ? it.emphasis : it.variation)}</em> ` : ''}${esc(L.prescriptionLabel(it))}${L.usesLoad(it) && ld ? ` · last ${ld.load} kg` : ''}${it.kind === 'reps' && TR.trackerFor(e) ? ' · 📷 auto-count' : ''}</span></div></a></li>`; }).join('')}</ul></div>` : ''; }).join('')}
     <div class="row"><button class="btn grow" data-act="shuffle">↻ Shuffle exercises</button></div>
     <div style="height:70px"></div>
     <div class="sticky-cta"><button class="btn primary big" data-act="start">Start workout</button></div>`;
@@ -137,7 +144,7 @@ function vDetail(slug) {
     <div class="card hero">${clip(e)}<div class="body">
       <h1 style="font-size:1.8rem">${esc(e.n)}</h1>
       ${e.a.length ? `<p class="muted small">Also called: ${e.a.map(esc).join(', ')}</p>` : ''}
-      <div class="chips" style="margin:10px 0">${e.p.map((m) => `<span class="chip static muscle">${esc(m)}</span>`).join('')}${e.q.map((m) => `<span class="chip static">${esc(m)}</span>`).join('')}</div>
+      <div class="maprow solo">${mapForExercise(e, { height: 170 })}<div><p class="eyebrow">Muscles worked</p><p class="small" style="margin:0 0 6px"><span class="dot main"></span> ${e.p.map(esc).join(', ')}${e.p[0] === 'Chest' ? ` <span class="muted">(${esc(L.REGION_LABEL[L.chestRegion(e)].toLowerCase())} emphasis)</span>` : ''}<br><span class="dot help"></span> ${e.q.length ? e.q.map(esc).join(', ') : '<span class="muted">none listed</span>'}</p>${e.p[0] === 'Chest' ? '<p class="muted small" style="margin:0">Chest emphasis is read from the exercise name (incline, decline, flat). Chest muscles overlap, so treat it as a guide.</p>' : ''}</div></div>
       <p class="small"><b>Equipment:</b> ${e.e.map(esc).join(', ')} ${have ? '<span style="color:var(--accent)">✓ you have this</span>' : '<span class="muted">· not in your setup</span>'}</p>
       <p class="small"><b>Level:</b> ${esc(e.d)} · <b>Type:</b> ${esc(e.c || 'n/a')} · <b>Pattern:</b> ${e.m.map(esc).join(', ')}${e.u ? ' · one side at a time' : ''}</p>
     </div></div>
@@ -250,7 +257,7 @@ function drawPlayer() {
   }
   overlay.hidden = false;
   const cam = !!(coachPref && trackKey && P.phase === 'work');
-  overlay.innerHTML = `<div class="pl">${bar}${head}${cam ? `<div class="camwrap"><div id="camSlot"></div><div class="pip">${clip(e)}</div></div>` : clip(e)}<div class="name">${esc(it.name)}</div>${main}</div>`;
+  overlay.innerHTML = `<div class="pl">${bar}${head}${cam ? `<div class="camwrap"><div id="camSlot"></div><div class="pip">${clip(e)}</div></div>` : clip(e)}<div class="name">${esc(it.name)}</div><div class="works">${mapForExercise(e, { height: 64 })}<span>${e.p.map(esc).join(', ')}${e.p[0] === 'Chest' ? ' · ' + esc(L.REGION_LABEL[L.chestRegion(e)].toLowerCase()) : ''}${e.q.length ? `<small> + ${e.q.slice(0, 2).map(esc).join(', ')}</small>` : ''}</span></div>${main}</div>`;
   if (cam) mountCam(it, trackKey);
   else if (coachPref && P.phase === 'rest') coach.pause(true); // keep the camera warm between sets
   else coach.stop();
@@ -310,6 +317,7 @@ document.addEventListener('click', (ev) => {
   }
   if (act === 'edit') { draft = { step: 0, ...profile }; location.hash = '#/start'; return route(); }
   if (act === 'shuffle') { const sh = store.get(K.shuffle, { idx: -1, n: 0 }); store.set(K.shuffle, { idx: history.length, n: (sh.idx === history.length ? sh.n : 0) + 1 }); return vToday(); }
+  if (act === 'focus') { if (v) store.set(K.focus, { group: v, idx: history.length }); else store.del(K.focus); store.set(K.shuffle, { idx: history.length, n: 0 }); return vToday(); }
   if (act === 'start') return startWorkout();
   if (act === 'muscle') { libState.muscle = v; libState.shown = 40; return vLibrary(); }
   if (act === 'own') { libState.own = !libState.own; libState.shown = 40; return vLibrary(); }

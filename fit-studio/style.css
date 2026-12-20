@@ -101,3 +101,14 @@ input[type=search], input[type=number] { width: 100%; min-height: 48px; padding:
 .camwrap .pip { position: absolute; right: 8px; top: 8px; width: 22%; opacity: .92; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); }
 .camwrap .pip .poster { aspect-ratio: 1 / 1; border-radius: 0; max-height: none; }
 .bignum span#repn { display: inline; }
+
+/* muscle map */
+.bodymap { display: block; width: auto; max-width: 100%; }
+.maprow { display: flex; gap: 14px; align-items: center; }
+.maprow > div { flex: 1; min-width: 0; }
+.maprow.solo { margin: 12px 0; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+.dot.main { background: #c6ff3d; } .dot.help { background: #6b8a1f; }
+.tag { font-style: normal; font-weight: 700; color: var(--accent); }
+.works { display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--muted); font-size: .85rem; margin: -2px 0 6px; }
+.works small { opacity: .8; }

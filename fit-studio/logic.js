@@ -210,13 +210,19 @@ export function generateWorkout(cat, profile, history = [], opts = {}) {
     pickedMuscles.set(e.p[0], (pickedMuscles.get(e.p[0]) || 0) + 1);
     pickedPatterns.set(e.m[0], (pickedPatterns.get(e.m[0]) || 0) + 1);
   }
+  return finishWorkout(cat, main, { eq, level, goal, weightKg, minutes, used, rand, flow, reserve, tplKey, title: tpl.title, sessionIndex });
+}
+
+// shared tail: trims to fit the time, adds warm-up / cool-down / finisher, and estimates time and calories
+function finishWorkout(cat, main, { eq, level, goal, weightKg, minutes, used, rand, flow, reserve, tplKey, title, sessionIndex }) {
+  const timeOf = () => estimate(main.map((e) => asItem(e, goal, level)), weightKg).minutes;
   // heavy rests can overshoot a short session: drop trailing exercises until it fits (keeping a minimum)
   const minKeep = goal === 'strength' ? 2 : 3;
   while (main.length > minKeep && timeOf() > (minutes - reserve) * 1.2) main.pop();
   let mainItems = main.map((e) => asItem(e, goal, level));
   let warmup = [], cooldown = [];
   if (!flow && minutes >= 30 && mainItems.length) {
-    const muscles = [...new Set(main.flatMap((e) => e.p))];
+    const muscles = [...new Set(main.flatMap((e) => [...e.p, ...e.q]))];
     warmup = extras(cat, eq, level, 'Mobility', 2, used, rand, muscles).map((e) => { used.add(e.i); return { ...asItem(e, goal, level), sets: 1, seconds: 30, rest: 5, kind: 'time', phase: 'warmup' }; });
     cooldown = extras(cat, eq, level, 'Stretch', 2, used, rand, muscles).map((e) => { used.add(e.i); return { ...asItem(e, goal, level), sets: 1, seconds: 30, rest: 5, kind: 'time', phase: 'cooldown' }; });
   }
@@ -227,7 +233,118 @@ export function generateWorkout(cat, profile, history = [], opts = {}) {
   mainItems = mainItems.map((it) => ({ ...it, phase: it.phase || 'main' }));
   const items = [...warmup, ...mainItems, ...cooldown];
   const est = estimate(items, weightKg);
-  return { template: tplKey, title: tpl.title, sessionIndex, items, ...est };
+  return { template: tplKey, title, sessionIndex, items, ...est };
+}
+
+// ---------- pick-a-muscle workouts ----------
+export const FOCUS_GROUPS = ['Chest', 'Back', 'Shoulders', 'Arms', 'Legs', 'Glutes', 'Core'];
+
+// Which part of the chest an exercise leans on. The data only says "Chest", so this reads the exercise name.
+export function chestRegion(ex) {
+  const n = ex.n.toLowerCase();
+  if (/incline|low.?to.?high/.test(n)) return 'upper';
+  if (/decline|dip|high.?to.?low/.test(n)) return 'lower';
+  return 'mid';
+}
+export const REGION_LABEL = { upper: 'Upper chest', mid: 'Mid chest', lower: 'Lower chest' };
+
+// A short "kind of exercise" label from the name, so a muscle day mixes presses, flys, push-ups and so on.
+export function variationOf(ex) {
+  const n = ex.n.toLowerCase();
+  const tilt = /incline/.test(n) ? 'Incline ' : /decline/.test(n) ? 'Decline ' : '';
+  const T = (w) => (tilt ? tilt + w : w[0].toUpperCase() + w.slice(1));
+  if (/\b(fly|flye|flyes|crossover|pec deck)\b/.test(n)) return T('fly');
+  if (/push.?up|press.?up/.test(n)) return T('push-up');
+  if (/calf/.test(n)) return 'Calf raise';
+  if (/\bdips?\b(?!-bar)/.test(n)) return 'Dip';
+  if (/pullover/.test(n)) return 'Pullover';
+  if (/\bpress\b/.test(n)) return T('press');
+  if (/pull.?up|chin.?up|pull.?down|pulldown/.test(n)) return 'Pull-up / pulldown';
+  if (/\brow\b|\brows\b/.test(n)) return 'Row';
+  if (/face pull|reverse fly|rear delt/.test(n)) return 'Rear delt';
+  if (/shrug/.test(n)) return 'Shrug';
+  if (/curl/.test(n)) return 'Curl';
+  if (/extension|pushdown|push-down|kickback|skull|overhead triceps/.test(n)) return 'Extension';
+  if (/raise|lateral/.test(n)) return 'Raise';
+  if (/squat/.test(n)) return 'Squat';
+  if (/lunge|step.?up|split squat/.test(n)) return 'Lunge';
+  if (/deadlift|good morning|hinge|rdl/.test(n)) return 'Hinge';
+  if (/bridge|hip thrust|donkey/.test(n)) return 'Bridge / thrust';
+  if (/crunch|sit.?up|plank|twist|leg raise|knee raise/.test(n)) return 'Core';
+  return ex.m[0] || 'Other';
+}
+
+// emphasis label shown next to an exercise: Upper chest, Lower chest ...
+export function emphasisOf(ex) {
+  if (ex.p[0] === 'Chest') return REGION_LABEL[chestRegion(ex)];
+  return ex.p[0];
+}
+
+const FOCUS_MUSCLES = {
+  Chest: ['Chest'], Back: ['Back', 'Trapezius', 'Lower Back'], Shoulders: ['Shoulders'], Arms: ['Biceps', 'Triceps', 'Forearms'],
+  Legs: ['Quadriceps', 'Hamstrings', 'Calves', 'Adductors'], Glutes: ['Glutes'], Core: ['Core'],
+};
+const STAPLES = {
+  Chest: ['Press', 'Incline press', 'Fly', 'Push-up'], Back: ['Row', 'Pull-up / pulldown'], Shoulders: ['Press', 'Raise', 'Rear delt'],
+  Arms: ['Curl', 'Extension'], Legs: ['Squat', 'Hinge', 'Lunge', 'Calf raise'], Glutes: ['Bridge / thrust', 'Hinge', 'Lunge'], Core: ['Core'],
+};
+const HOLDS = /\b(carry|farmer|hold|isometric|support)\b/i;
+const CHEST_PLAN = ['mid', 'upper', 'mid', 'upper', 'lower', 'mid']; // preferred spread across the chest
+
+export function generateFocusWorkout(cat, profile, group, history = [], opts = {}) {
+  const { goal = 'general', level = 'beginner', gear = [], minutes = 30, weightKg = 70 } = profile;
+  const muscles = FOCUS_MUSCLES[group] || [group];
+  const sessionIndex = history.length;
+  const tplKey = `focus-${group}`;
+  const rand = rng(hashSeed(profile.seed || 0, sessionIndex, opts.shuffle || 0, tplKey));
+  const eq = equipmentSet(gear);
+  const lastIds = new Set((history[history.length - 1]?.items || []).map((x) => x.id));
+  const heavy = goal === 'strength' || goal === 'muscle';
+  const pool = cat.filter((e) => isAvailable(e, eq) && levelOk(e, level) && muscles.includes(e.p[0])
+    && !e.m.some((p) => p === 'Mobility' || p === 'Stretch' || p === 'Cardio' || (p === 'Plyometric' && goal !== 'fatloss'))
+    && (group === 'Core' || !HOLDS.test(e.n)));
+  let limited = false;
+  if (pool.length < 4) { limited = true; // a muscle with few exercises for this gear: also use exercises that train it as a helper
+    for (const e of cat) if (!pool.includes(e) && isAvailable(e, eq) && levelOk(e, level) && e.q.some((m) => muscles.includes(m)) && e.c === 'compound'
+      && !e.m.some((p) => p === 'Mobility' || p === 'Stretch' || p === 'Cardio' || p === 'Plyometric') && !HOLDS.test(e.n)) pool.push(e);
+  }
+  const base = exerciseCountFor(minutes) - (minutes >= 30 ? 1 : 0);
+  const cap = Math.min(10, base + 3);
+  const reserve = minutes >= 30 ? 5 : 0;
+  const used = new Set(), main = [];
+  const seenVar = new Map(), seenMuscle = new Map(), seenEq = new Map(), seenRegion = new Map();
+  const timeOf = () => estimate(main.map((e) => asItem(e, goal, level)), weightKg).minutes;
+  while (main.length < cap && pool.length) {
+    if (main.length >= Math.min(base, 3) && (main.length >= base || timeOf() >= minutes - reserve)) break;
+    const wantRegion = group === 'Chest' ? CHEST_PLAN[main.length % CHEST_PLAN.length] : null;
+    const scored = pool.filter((e) => !used.has(e.i)).map((e) => {
+      let s = rand() * 1.1;
+      if (main.length < 2 && e.c === 'compound') s += 1.4;        // big lifts first
+      if (main.length >= 3 && e.c !== 'compound') s += 0.5;       // finish with isolation work
+      if (heavy && e.e.some((x) => LOADED.has(x))) s += 0.5;
+      s += 0.2 * Math.min(e.a.length, 3);                           // well-known exercises have common alternative names
+      if (lastIds.has(e.i)) s -= 1.2;
+      s -= 1.6 * (seenVar.get(variationOf(e)) || 0);                // a different kind of movement each time
+      s -= 0.7 * (seenMuscle.get(e.p[0]) || 0);                     // spread across the muscles of the group
+      s -= 0.35 * (seenEq.get(e.e[0]) || 0);                        // and across equipment
+      if (e.e.length > 1) s -= 0.2;
+      if (e.p[0] === 'Forearms') s -= 0.8;
+      if ((STAPLES[group] || []).includes(variationOf(e)) && !seenVar.get(variationOf(e))) s += 1.0;
+      if (wantRegion) { if (chestRegion(e) === wantRegion) s += 0.9; s -= 0.5 * (seenRegion.get(chestRegion(e)) || 0); }
+      return { e, s };
+    }).sort((a, b) => b.s - a.s);
+    if (!scored.length) break;
+    const e = scored[0].e;
+    used.add(e.i); main.push(e);
+    const bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+    bump(seenVar, variationOf(e)); bump(seenMuscle, e.p[0]); bump(seenEq, e.e[0]); bump(seenRegion, chestRegion(e));
+  }
+  while (main.length > 3 && timeOf() > (minutes - reserve) * 1.2) main.pop();
+  const plan = finishWorkout(cat, main, { eq, level, goal, weightKg, minutes, used, rand, flow: false, reserve, tplKey, title: `${group} day`, sessionIndex });
+  const byId = new Map(cat.map((e) => [e.i, e]));
+  plan.focus = group; plan.limited = limited;
+  plan.items = plan.items.map((it) => { const e = byId.get(it.id); return it.phase === 'main' ? { ...it, variation: variationOf(e), emphasis: emphasisOf(e) } : it; });
+  return plan;
 }
 
 // ---------- loads & progression ----------
