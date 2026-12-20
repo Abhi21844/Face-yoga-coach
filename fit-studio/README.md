@@ -15,6 +15,14 @@ Live path (GitHub Pages): `/fit-studio/`. Install on iPhone with **Share → Add
 
 Progression: after you complete every set of a weighted exercise, next time it suggests a small weight increase. Stay at the same weight until all reps feel good.
 
+## Camera rep counting (beta)
+In the player, exercises marked 📷 can be counted by the phone's front camera. MediaPipe Pose runs in the browser (about 15 frames a second), joint angles are measured in 3D, and a rep is counted when the joint swings a clear amount and comes back. This adapts to body size and camera angle. Form hints ("go a little further", "slow down") appear under the counter, the set completes itself when you reach the target, and Easier / Normal / Strict changes how big a swing counts. Frames are never uploaded or saved.
+
+* 159 of the 568 rep-based exercises are mapped to a counter (squat, lunge and split squat, hip hinge, glute bridge, sit-up, push-up, curl, row, pull-up, overhead press, lateral raise). Everything else keeps the manual **Set done** button. The mapping is in `tracker.js` (`RULES`), thresholds in `TRACKERS`.
+* **What was verified:** the counting logic has unit tests with simulated bodies (clean reps, half reps, jitter, occlusion, any start angle, both legs). The real model plus the counter were also run on stock footage (barbell squat from behind: 5 of 5; side-view split squat: 2 of 2; barbell lunge from behind: 6 of about 6; a fast push-up set: about right), and the full app was run in a browser with a fake camera playing the squat footage (20 reps over 4 loops, set completed automatically).
+* **Not verified:** accuracy across many real people, phones, rooms and lighting, and on a real phone camera. Floor work (push-ups, bridges, sit-ups) is the weakest because pose models see lying bodies less reliably; curls in poor light under-measure the bend. Treat it as beta and watch real users.
+* The tracker library (about 10 MB) and model (about 6 MB) download once from jsDelivr and Google storage the first time someone turns the camera on. For a large launch consider hosting both yourself.
+
 ## Privacy and scale
 Everything is stored in the browser's `localStorage`. There is no server, so cost does not grow with the number of users: the app is static files, and the only heavy asset is the exercise video, which should be served from a CDN. The exercise list is one 33 KB (compressed) file.
 
@@ -26,7 +34,7 @@ Everything is stored in the browser's `localStorage`. There is no server, so cos
 
 ## Development
 ```
-npm test            # unit tests (workout generator, prescriptions, streaks, search)
+npm test            # unit tests (workout generator, prescriptions, streaks, search, rep counting)
 ```
 Open `fit-studio/index.html` through any static server.
 

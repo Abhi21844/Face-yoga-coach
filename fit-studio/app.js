@@ -1,5 +1,7 @@
 import * as L from './logic.js';
 import { MEDIA_MODE, videoUrl, posterUrl } from './config.js';
+import * as TR from './tracker.js';
+import { createCoach, explainError } from './camera.js';
 
 // ---------- storage (all on-device) ----------
 const store = {
@@ -7,12 +9,14 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode / full */ } },
   del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } },
 };
-const K = { profile: 'fit.profile', history: 'fit.history', loads: 'fit.loads', shuffle: 'fit.shuffle', voice: 'fit.voice' };
+const K = { profile: 'fit.profile', history: 'fit.history', loads: 'fit.loads', shuffle: 'fit.shuffle', voice: 'fit.voice', coach: 'fit.coach', sens: 'fit.sens' };
 let cat = [], bySlug = new Map(), byId = new Map();
 let profile = store.get(K.profile, null);
 let history = store.get(K.history, []);
 let loads = store.get(K.loads, {});
 let voiceOn = store.get(K.voice, false);
+let coachPref = store.get(K.coach, false); // user wants camera rep counting
+let sens = store.get(K.sens, 0);
 let draft = null; // onboarding draft
 let libState = { q: '', muscle: '', own: true, shown: 40 };
 
@@ -25,6 +29,12 @@ const initials = (n) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[
 const poster = (e, cls = '') => `<div class="poster ${cls}"><span class="ph">${esc(initials(e.n))}</span><img src="${esc(posterUrl(e.s))}" alt="" loading="lazy" decoding="async"></div>`;
 const clip = (e) => `<div class="poster"><span class="ph">${esc(initials(e.n))}</span><video src="${esc(videoUrl(e.s))}" poster="${esc(posterUrl(e.s))}" muted loop playsinline autoplay preload="auto" aria-label="${esc(e.n)} demonstration"></video></div>`;
 document.addEventListener('error', (ev) => { const t = ev.target; if (t.tagName === 'IMG' || t.tagName === 'VIDEO') t.style.display = 'none'; }, true);
+
+// ---------- camera coach (one persistent camera element that survives screen redraws) ----------
+const camBox = document.createElement('div');
+camBox.className = 'poster cam mirror'; camBox.innerHTML = '<video playsinline muted></video><canvas></canvas>';
+const camVideo = camBox.firstChild;
+const coach = createCoach(camVideo, camBox.lastChild);
 
 // ---------- feedback ----------
 const buzz = (ms = 30) => { try { navigator.vibrate && navigator.vibrate(ms); } catch { /* ignore */ } };
@@ -95,7 +105,7 @@ function vToday() {
       <h1>${esc(plan.title)}</h1>
       <div class="stats"><div class="stat"><b>${plan.minutes}</b><span>minutes</span></div><div class="stat"><b>${plan.items.filter((i) => i.phase === 'main' || i.phase === 'finisher').length}</b><span>exercises</span></div><div class="stat"><b>~${plan.kcal}</b><span>kcal</span></div><div class="stat"><b>${wk}/${profile.days}</b><span>this week</span></div></div>
     </div></div>
-    ${groups.map(([k, label]) => { const its = plan.items.filter((i) => i.phase === k); return its.length ? `<div class="group">${label}</div><div class="card" style="padding:4px 16px"><ul class="list">${its.map((it) => { const e = byId.get(it.id); const ld = loads[it.id]; return `<li><a class="item" href="#/ex/${esc(e.s)}">${poster(e)}<div class="grow"><b>${esc(it.name)}</b><span>${esc(L.prescriptionLabel(it))}${L.usesLoad(it) && ld ? ` · last ${ld.load} kg` : ''}</span></div></a></li>`; }).join('')}</ul></div>` : ''; }).join('')}
+    ${groups.map(([k, label]) => { const its = plan.items.filter((i) => i.phase === k); return its.length ? `<div class="group">${label}</div><div class="card" style="padding:4px 16px"><ul class="list">${its.map((it) => { const e = byId.get(it.id); const ld = loads[it.id]; return `<li><a class="item" href="#/ex/${esc(e.s)}">${poster(e)}<div class="grow"><b>${esc(it.name)}</b><span>${esc(L.prescriptionLabel(it))}${L.usesLoad(it) && ld ? ` · last ${ld.load} kg` : ''}${it.kind === 'reps' && TR.trackerFor(e) ? ' · 📷 auto-count' : ''}</span></div></a></li>`; }).join('')}</ul></div>` : ''; }).join('')}
     <div class="row"><button class="btn grow" data-act="shuffle">↻ Shuffle exercises</button></div>
     <div style="height:70px"></div>
     <div class="sticky-cta"><button class="btn primary big" data-act="start">Start workout</button></div>`;
@@ -155,6 +165,7 @@ function vMe() {
       <p class="muted small">Equipment: Bodyweight${g.length ? ', ' + g.map(esc).join(', ') : ''}</p>
       <button class="btn" data-act="edit">Change my plan</button></div>
     <div class="card"><div class="row"><div class="grow"><b>Voice coach</b><p class="muted small" style="margin:0">Speaks sets, reps and rests aloud.</p></div><button class="chip ${voiceOn ? 'on' : ''}" data-act="voice">${voiceOn ? 'On' : 'Off'}</button></div></div>
+    <div class="card"><h3>Camera rep counting <span class="pill" style="color:var(--accent);border-color:var(--accent)">Beta</span></h3><p class="muted small">In a workout, tap "Count my reps with the camera" on exercises marked 📷. The body tracker runs on your phone; the video is never uploaded or saved. It works best with your whole body in view and the phone propped about 2 m away. If it miscounts, use Easier or Strict, or tap Set done.</p></div>
     <div class="card"><h3>Privacy</h3><p class="muted small">Everything stays on this device: your plan, history and weights. Nothing is uploaded and there is no account.</p>
       <button class="btn small ghost" data-act="reset">Erase all my data</button></div>
     ${MEDIA_MODE === 'preview' ? '<div class="callout"><b>Preview clips.</b> These are MoveKit\'s watermarked evaluation clips, for testing only. Licensed clean clips are needed before a public launch (see README).</div>' : ''}
@@ -206,6 +217,7 @@ function onTick() {
 }
 function drawPlayer() {
   const it = cur(), e = byId.get(it.id), nxt = P.set >= it.sets ? P.plan.items[P.i + 1] : null;
+  const trackKey = it.kind === 'reps' ? TR.trackerFor(e) : null;
   const bar = `<div class="bar">${P.plan.items.map((_, k) => `<i class="${k < P.i ? 'done' : k === P.i ? 'cur' : ''}"></i>`).join('')}</div>`;
   const head = `<div class="row"><button class="btn small ghost" data-act="quit">✕ End</button><span class="grow"></span><span class="muted small">${P.i + 1} / ${P.plan.items.length}</span></div>`;
   const dots = `<div class="setdots">${Array.from({ length: it.sets }, (_, k) => `<i class="${k < P.set - 1 || (P.phase === 'rest' && k === P.set - 1) ? 'done' : k === P.set - 1 ? 'cur' : ''}"></i>`).join('')}</div>`;
@@ -218,18 +230,56 @@ function drawPlayer() {
   } else {
     const timed = it.kind === 'time';
     const loadUI = L.usesLoad(it) ? `<div class="stepper"><button data-act="load-" aria-label="Less weight">−</button><b>${P.load[it.id] || 0} kg</b><button data-act="load+" aria-label="More weight">+</button></div><p class="note center" style="margin:-4px 0 0">${loads[it.id] ? (loads[it.id].hit ? 'Last time was easy: try a bit more.' : 'Stay at your last weight until all reps feel good.') : 'Pick a weight you can control.'}</p>` : '';
-    main = `${dots}
+    if (coachPref && trackKey) {
+      const tk = TR.TRACKERS[trackKey], target = TR.targetFor(it, trackKey);
+      main = `${dots}
+        <div class="bignum"><span id="repn">0</span><small>of ${target} reps counted${it.perSide && tk.bothSides ? ' (both legs)' : ''} · set ${P.set} of ${it.sets}</small></div>
+        <p id="fb" class="center" style="min-height:1.5em;margin:0">${esc(tk.tip)}</p>
+        <div class="chips" style="justify-content:center"><span class="muted small" style="align-self:center">Counting:</span>${[-1, 0, 1].map((v) => `<button class="chip ${sens === v ? 'on' : ''}" data-act="sens" data-v="${v}">${TR.SENS[v]}</button>`).join('')}</div>
+        ${loadUI}
+        <button class="btn primary big" data-act="done">Set done</button>
+        <div class="row"><button class="btn small ghost grow" data-act="coach">Camera off</button><button class="btn small ghost grow" data-act="skipex">Skip exercise</button></div>
+        <p class="note center" style="margin:0">Experimental. Video stays on your phone and is never saved.</p>`;
+    } else main = `${dots}
       ${timed && P.running ? `<div class="ring"><svg width="190" height="190" viewBox="0 0 200 200"><circle cx="100" cy="100" r="90" fill="none" stroke="#262a34" stroke-width="12"/><circle id="pring" cx="100" cy="100" r="90" fill="none" stroke="#c6ff3d" stroke-width="12" stroke-linecap="round" stroke-dasharray="565" stroke-dashoffset="0"/></svg><div class="num" id="pnum">${it.seconds}</div></div>`
         : `<div class="bignum">${timed ? it.seconds + 's' : it.reps}<small>${timed ? 'hold / work' : 'reps'}${it.perSide ? ' · each side' : ''} · set ${P.set} of ${it.sets}</small></div>`}
       ${loadUI}
       ${timed ? (P.running ? '<button class="btn big" data-act="done">Finish early</button>' : '<button class="btn primary big" data-act="startTimer">Start</button>') : '<button class="btn primary big" data-act="done">Set done</button>'}
+      ${trackKey ? '<button class="btn" data-act="coach">📷 Count my reps with the camera</button>' : ''}
       <div class="row"><button class="btn small ghost grow" data-act="skipex">Skip exercise</button></div>`;
   }
   overlay.hidden = false;
-  overlay.innerHTML = `<div class="pl">${bar}${head}${clip(e)}<div class="name">${esc(it.name)}</div>${main}</div>`;
+  const cam = !!(coachPref && trackKey && P.phase === 'work');
+  overlay.innerHTML = `<div class="pl">${bar}${head}${cam ? `<div class="camwrap"><div id="camSlot"></div><div class="pip">${clip(e)}</div></div>` : clip(e)}<div class="name">${esc(it.name)}</div>${main}</div>`;
+  if (cam) mountCam(it, trackKey);
+  else if (coachPref && P.phase === 'rest') coach.pause(true); // keep the camera warm between sets
+  else coach.stop();
+}
+function mountCam(it, key) {
+  $('#camSlot').appendChild(camBox); camVideo.play().catch(() => {});
+  const target = TR.targetFor(it, key);
+  const counter = new TR.RepCounter(key, { sens, aspect: camVideo.videoWidth ? camVideo.videoWidth / camVideo.videoHeight : 4 / 3 });
+  P.counter = counter;
+  const fb = (t) => { const el = $('#fb'); if (el && t) el.textContent = t; };
+  let fired = false;
+  coach.set(counter, (r) => {
+    if (!P || P.counter !== counter) return;
+    const n = $('#repn'); if (n) n.textContent = r.reps;
+    if (r.feedback) fb(r.feedback);
+    if (r.event === 'rep') {
+      beep(740, 60); buzz(25); say(String(r.reps));
+      if (r.reps >= target && !fired) { fired = true; fb('Set complete'); setTimeout(() => { if (P && P.counter === counter && P.phase === 'work') setDone(); }, 700); }
+    }
+  });
+  if (coach.active) coach.pause(false);
+  else {
+    fb('Loading the body tracker (one-time download)...');
+    coach.start('user', (st) => { if (st === 'camera') fb('Starting camera...'); if (st === 'running') fb(TR.TRACKERS[key].tip); })
+      .catch((e) => { fb(explainError(e)); coachPref = false; store.set(K.coach, false); coach.stop(); });
+  }
 }
 function finish() {
-  clearInterval(tick); keepAwake(false); speechSynthesis?.cancel?.();
+  coach.stop(); clearInterval(tick); keepAwake(false); speechSynthesis?.cancel?.();
   const seconds = Math.max(60, Math.round((Date.now() - P.t0) / 1000));
   const totalSets = P.plan.items.reduce((a, i) => a + i.sets, 0);
   const kcal = Math.round(P.plan.kcal * Math.min(1, P.done / Math.max(1, totalSets)));
@@ -241,7 +291,7 @@ function finish() {
     <div class="spacer"></div><button class="btn primary big" data-act="close">Done</button></div>`;
   P = null;
 }
-function closePlayer() { clearInterval(tick); keepAwake(false); try { speechSynthesis.cancel(); } catch { /* ignore */ } P = null; overlay.hidden = true; overlay.innerHTML = ''; route(); }
+function closePlayer() { coach.stop(); clearInterval(tick); keepAwake(false); try { speechSynthesis.cancel(); } catch { /* ignore */ } P = null; overlay.hidden = true; overlay.innerHTML = ''; route(); }
 
 // ---------- events ----------
 document.addEventListener('click', (ev) => {
@@ -273,13 +323,18 @@ document.addEventListener('click', (ev) => {
   if (act === 'skipex') return skipExercise();
   if (act === 'skiprest') return endRest();
   if (act === 'add15') { P.endAt += 15000; P.restTotal += 15; return; }
+  if (act === 'coach') { coachPref = !coachPref; store.set(K.coach, coachPref); if (!coachPref) coach.stop(); return drawPlayer(); }
+  if (act === 'sens') { sens = +v; store.set(K.sens, sens); if (P.counter) P.counter.setSensitivity(sens); document.querySelectorAll('[data-act=sens]').forEach((x) => x.classList.toggle('on', +x.dataset.v === sens)); return; }
   if (act === 'load+') { const it = cur(); P.load[it.id] = Math.round(((P.load[it.id] || 0) + L.loadStep(it)) * 10) / 10; return drawPlayer(); }
   if (act === 'load-') { const it = cur(); P.load[it.id] = Math.max(0, Math.round(((P.load[it.id] || 0) - L.loadStep(it)) * 10) / 10); return drawPlayer(); }
   if (act === 'quit') { if (confirm('End this workout? Progress so far will not be saved.')) closePlayer(); return; }
   if (act === 'close') return closePlayer();
 });
 document.addEventListener('input', (ev) => { if (ev.target.dataset?.act === 'weight') { const v = parseFloat(ev.target.value); if (v >= 30 && v <= 250) draft.weightKg = v; } });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && P) { keepAwake(true); onTick(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (coach.active) coach.pause(true); return; }
+  if (P) { keepAwake(true); onTick(); if (P.counter && P.phase === 'work' && coach.active) coach.pause(false); }
+});
 
 // ---------- boot ----------
 (async function boot() {
