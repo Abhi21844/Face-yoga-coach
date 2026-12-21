@@ -10,7 +10,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode / full */ } },
   del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } },
 };
-const K = { profile: 'fit.profile', history: 'fit.history', loads: 'fit.loads', shuffle: 'fit.shuffle', voice: 'fit.voice', coach: 'fit.coach', sens: 'fit.sens', focus: 'fit.focus' };
+const K = { profile: 'fit.profile', history: 'fit.history', loads: 'fit.loads', shuffle: 'fit.shuffle', voice: 'fit.voice', coach: 'fit.coach', sens: 'fit.sens', focus: 'fit.focus', noInstall: 'fit.noInstall' };
 let cat = [], bySlug = new Map(), byId = new Map();
 let profile = store.get(K.profile, null);
 let history = store.get(K.history, []);
@@ -46,6 +46,16 @@ function beep(freq = 880, ms = 140) {
 function say(text) { if (!voiceOn || !('speechSynthesis' in window)) return; try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.rate = 1.02; speechSynthesis.speak(u); } catch { /* ignore */ } }
 let wake = null;
 async function keepAwake(on) { try { if (on && navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); else if (wake) { await wake.release(); wake = null; } } catch { /* ignore */ } }
+
+// ---------- install as an app ----------
+let installEvt = null;
+const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+window.addEventListener('beforeinstallprompt', (ev) => { ev.preventDefault(); installEvt = ev; if (location.hash.replace(/^#\/?/, '').split('/')[0] === 'today' && !P) vToday(); });
+window.addEventListener('appinstalled', () => { installEvt = null; store.set(K.noInstall, true); route(); });
+async function doInstall() { if (!installEvt) return; installEvt.prompt(); try { await installEvt.userChoice; } catch { /* ignore */ } installEvt = null; route(); }
+const canOfferInstall = () => !standalone() && (installEvt || isIOS());
+const installHow = () => (installEvt ? '<button class="btn primary small" data-act="install">Install app</button>' : '<span class="muted small">Tap the Share button, then "Add to Home Screen".</span>');
 
 // ---------- derived ----------
 const eqSet = () => L.equipmentSet(profile?.gear || []);
@@ -108,6 +118,7 @@ function vToday() {
       <h1>${esc(plan.title)}</h1>
       <div class="stats"><div class="stat"><b>${plan.minutes}</b><span>minutes</span></div><div class="stat"><b>${plan.items.filter((i) => i.phase === 'main' || i.phase === 'finisher').length}</b><span>exercises</span></div><div class="stat"><b>~${plan.kcal}</b><span>kcal</span></div><div class="stat"><b>${wk}/${profile.days}</b><span>this week</span></div></div>
     </div></div>
+    ${canOfferInstall() && !store.get(K.noInstall, false) ? `<div class="card install"><div class="grow"><b>Get the app</b><p class="muted small" style="margin:2px 0 0">Open Fit Studio from your home screen, full screen, and even offline.</p></div>${installHow()}<button class="btn small ghost" data-act="noinstall" aria-label="Hide">✕</button></div>` : ''}
     <div class="group" style="margin-top:4px">Train a muscle today</div>
     <div class="chips" style="margin-bottom:12px"><button class="chip ${focus ? '' : 'on'}" data-act="focus" data-v="">Auto plan</button>${L.FOCUS_GROUPS.map((g) => `<button class="chip ${focus === g ? 'on' : ''}" data-act="focus" data-v="${g}">${g}</button>`).join('')}</div>
     ${plan.limited ? `<p class="note">You have few ${esc(focus)} exercises with your equipment, so some moves here also work other muscles. Add gear in Me to unlock more.</p>` : ''}
@@ -173,6 +184,7 @@ function vMe() {
       <button class="btn" data-act="edit">Change my plan</button></div>
     <div class="card"><div class="row"><div class="grow"><b>Voice coach</b><p class="muted small" style="margin:0">Speaks sets, reps and rests aloud.</p></div><button class="chip ${voiceOn ? 'on' : ''}" data-act="voice">${voiceOn ? 'On' : 'Off'}</button></div></div>
     <div class="card"><h3>Camera rep counting <span class="pill" style="color:var(--accent);border-color:var(--accent)">Beta</span></h3><p class="muted small">In a workout, tap "Count my reps with the camera" on exercises marked 📷. The body tracker runs on your phone; the video is never uploaded or saved. It works best with your whole body in view and the phone propped about 2 m away. If it miscounts, use Easier or Strict, or tap Set done.</p></div>
+    ${standalone() ? '<div class="card"><h3>Installed ✓</h3><p class="muted small" style="margin:0">You are using Fit Studio as an app. It also opens offline (workouts and history; exercise clips need internet).</p></div>' : `<div class="card"><h3>Install as an app</h3><p class="muted small">Put Fit Studio on your home screen. It opens full screen and works offline (workouts and history; exercise clips and the camera tracker need internet).</p>${canOfferInstall() ? installHow() : '<p class="muted small" style="margin:0">Use your browser menu and choose "Install app" or "Add to Home Screen".</p>'}</div>`}
     <div class="card"><h3>Privacy</h3><p class="muted small">Everything stays on this device: your plan, history and weights. Nothing is uploaded and there is no account.</p>
       <button class="btn small ghost" data-act="reset">Erase all my data</button></div>
     ${MEDIA_MODE === 'preview' ? '<div class="callout"><b>Preview clips.</b> These are MoveKit\'s watermarked evaluation clips, for testing only. Licensed clean clips are needed before a public launch (see README).</div>' : ''}
@@ -318,6 +330,8 @@ document.addEventListener('click', (ev) => {
   if (act === 'edit') { draft = { step: 0, ...profile }; location.hash = '#/start'; return route(); }
   if (act === 'shuffle') { const sh = store.get(K.shuffle, { idx: -1, n: 0 }); store.set(K.shuffle, { idx: history.length, n: (sh.idx === history.length ? sh.n : 0) + 1 }); return vToday(); }
   if (act === 'focus') { if (v) store.set(K.focus, { group: v, idx: history.length }); else store.del(K.focus); store.set(K.shuffle, { idx: history.length, n: 0 }); return vToday(); }
+  if (act === 'install') return doInstall();
+  if (act === 'noinstall') { store.set(K.noInstall, true); return vToday(); }
   if (act === 'start') return startWorkout();
   if (act === 'muscle') { libState.muscle = v; libState.shown = 40; return vLibrary(); }
   if (act === 'own') { libState.own = !libState.own; libState.shown = 40; return vLibrary(); }
@@ -347,6 +361,9 @@ document.addEventListener('visibilitychange', () => {
 // ---------- boot ----------
 (async function boot() {
   $('#previewPill').hidden = MEDIA_MODE !== 'preview';
+  const offPill = $('#offPill'), syncNet = () => { offPill.hidden = navigator.onLine; };
+  window.addEventListener('online', syncNet); window.addEventListener('offline', syncNet); syncNet();
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
   try {
     const r = await fetch('catalog.json'); const data = await r.json();
     cat = data.ex; bySlug = new Map(cat.map((e) => [e.s, e])); byId = new Map(cat.map((e) => [e.i, e]));

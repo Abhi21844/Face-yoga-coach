@@ -17,6 +17,9 @@ Live path (GitHub Pages): `/fit-studio/`. Install on iPhone with **Share → Add
 
 Progression: after you complete every set of a weighted exercise, next time it suggests a small weight increase. Stay at the same weight until all reps feel good.
 
+## Install as an app (PWA)
+Open the site on a phone and use "Install app" (Android/Chrome shows a button in the app) or Share, then "Add to Home Screen" (iPhone/Safari). It opens full screen with its own icon. `sw.js` saves the app files so workouts, library and history work offline; it tries the network first, so updates appear as soon as you are online. Exercise clips and the camera tracker download need internet and are not saved. Bump `VERSION` in `sw.js` only if you need to force-clear old saved files.
+
 ## Camera rep counting (beta)
 In the player, exercises marked 📷 can be counted by the phone's front camera. MediaPipe Pose runs in the browser (about 15 frames a second), joint angles are measured in 3D, and a rep is counted when the joint swings a clear amount and comes back. This adapts to body size and camera angle. Form hints ("go a little further", "slow down") appear under the counter, the set completes itself when you reach the target, and Easier / Normal / Strict changes how big a swing counts. Frames are never uploaded or saved.
 
