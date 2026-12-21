@@ -112,3 +112,7 @@ input[type=search], input[type=number] { width: 100%; min-height: 48px; padding:
 .tag { font-style: normal; font-weight: 700; color: var(--accent); }
 .works { display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--muted); font-size: .85rem; margin: -2px 0 6px; }
 .works small { opacity: .8; }
+
+.install { display: flex; gap: 10px; align-items: center; padding: 12px 14px; }
+#offPill { border-color: var(--bad); color: var(--bad); }
+#offPill { margin-left: auto; margin-right: 8px; }
