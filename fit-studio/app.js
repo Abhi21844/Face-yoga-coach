@@ -2,7 +2,7 @@ import * as L from './logic.js';
 import { MEDIA_MODE, videoUrl, posterUrl } from './config.js';
 import * as TR from './tracker.js';
 import { createCoach, explainError } from './camera.js';
-import { bodyMap, mapForExercise, mapForWorkout } from './bodymap.js';
+import { bodyMap, mapForExercise, mapForWorkout, miniMap } from './bodymap.js';
 
 // ---------- storage (all on-device) ----------
 const store = {
@@ -24,11 +24,13 @@ let libState = { q: '', muscle: '', own: true, shown: 40 };
 const $ = (s, r = document) => r.querySelector(s);
 const view = $('#view'), overlay = $('#overlay'), tabs = $('#tabs');
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const initials = (n) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
 // ---------- media helpers ----------
-const poster = (e, cls = '') => `<div class="poster ${cls}"><span class="ph">${esc(initials(e.n))}</span><img src="${esc(posterUrl(e.s))}" alt="" loading="lazy" decoding="async"></div>`;
-const clip = (e) => `<div class="poster"><span class="ph">${esc(initials(e.n))}</span><video src="${esc(videoUrl(e.s))}" poster="${esc(posterUrl(e.s))}" muted loop playsinline autoplay preload="auto" aria-label="${esc(e.n)} demonstration"></video></div>`;
+const poster = (e, cls = '') => `<div class="poster ${cls}"><span class="ph">${miniMap(e, { height: 100 })}</span><img src="${esc(posterUrl(e.s))}" alt="" loading="lazy" decoding="async"></div>`;
+const clip = (e) => `<div class="poster"><span class="ph big">${miniMap(e, { height: 170 })}<em>${esc(e.n)}</em></span><video src="${esc(videoUrl(e.s))}" poster="${esc(posterUrl(e.s))}" muted loop playsinline autoplay preload="auto" aria-label="${esc(e.n)} demonstration"></video></div>`;
+// when a clip or poster really loads, hide the muscle-drawing placeholder behind it
+document.addEventListener('load', (ev) => { if (ev.target.tagName === 'IMG') ev.target.parentNode.classList.add('ok'); }, true);
+document.addEventListener('loadeddata', (ev) => { if (ev.target.tagName === 'VIDEO') ev.target.parentNode.classList.add('ok'); }, true);
 document.addEventListener('error', (ev) => { const t = ev.target; if (t.tagName === 'IMG' || t.tagName === 'VIDEO') t.style.display = 'none'; }, true);
 
 // ---------- camera coach (one persistent camera element that survives screen redraws) ----------
@@ -105,20 +107,26 @@ function vStart() {
 }
 
 // ---------- today ----------
+const greet = () => { const h = new Date().getHours(); return h < 5 ? 'Late night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
+const weekRing = (done, goal) => {
+  const pct = Math.min(1, done / Math.max(1, goal)), C = 2 * Math.PI * 21;
+  return `<div class="stat ringstat" aria-label="${done} of ${goal} workouts this week"><svg viewBox="0 0 52 52" width="52" height="52"><circle cx="26" cy="26" r="21" fill="none" stroke="#262a34" stroke-width="5"/><circle cx="26" cy="26" r="21" fill="none" stroke="#c6ff3d" stroke-width="5" stroke-linecap="round" stroke-dasharray="${(C * pct).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 26 26)"/></svg><b>${done}/${goal}</b><span>this week</span></div>`;
+};
 function vToday() {
   const { plan, n, focus } = todayPlan();
   const first = plan.items.find((i) => i.phase === 'main') || plan.items[0];
   if (!first) { view.innerHTML = '<div class="card"><h2>No exercises match</h2><p class="muted">Add equipment or raise your level in Me.</p></div>'; return; }
   const fe = byId.get(first.id);
-  const wk = L.weeklyCounts(history, new Date(), 1)[0].count;
+  const wk = L.weeklyCounts(history, new Date(), 1)[0].count, streak = L.streakWeeks(history);
   const groups = [['warmup', 'Warm-up'], ['main', 'Workout'], ['finisher', 'Finisher'], ['cooldown', 'Cool-down']];
   view.innerHTML = `
-    <div class="card hero">${clip(fe)}<div class="body">
-      <p class="eyebrow">Today · ${esc(L.GOALS[profile.goal].label)}</p>
+    <div class="card hero"><div class="herovis">${clip(fe)}<div class="fade"></div><span class="badge">${focus ? esc(focus) + ' focus' : 'Auto plan'}</span></div><div class="body">
+      <p class="eyebrow">${greet()} · ${esc(L.GOALS[profile.goal].label)}</p>
       <h1>${esc(plan.title)}</h1>
-      <div class="stats"><div class="stat"><b>${plan.minutes}</b><span>minutes</span></div><div class="stat"><b>${plan.items.filter((i) => i.phase === 'main' || i.phase === 'finisher').length}</b><span>exercises</span></div><div class="stat"><b>~${plan.kcal}</b><span>kcal</span></div><div class="stat"><b>${wk}/${profile.days}</b><span>this week</span></div></div>
+      <div class="stats"><div class="stat"><b>${plan.minutes}</b><span>minutes</span></div><div class="stat"><b>${plan.items.filter((i) => i.phase === 'main' || i.phase === 'finisher').length}</b><span>exercises</span></div><div class="stat"><b>~${plan.kcal}</b><span>kcal</span></div>${weekRing(wk, profile.days)}</div>
+      ${streak > 0 ? `<p class="streak">🔥 ${streak}-week streak. Keep it going.</p>` : ''}
     </div></div>
-    ${canOfferInstall() && !store.get(K.noInstall, false) ? `<div class="card install"><div class="grow"><b>Get the app</b><p class="muted small" style="margin:2px 0 0">Open Fit Studio from your home screen, full screen, and even offline.</p></div>${installHow()}<button class="btn small ghost" data-act="noinstall" aria-label="Hide">✕</button></div>` : ''}
+    ${canOfferInstall() && !store.get(K.noInstall, false) ? `<div class="card install"><div class="row"><b>Get the app</b><span class="grow"></span><button class="btn small ghost" data-act="noinstall" aria-label="Hide">✕</button></div><p class="muted small" style="margin:0 0 10px">Open Fit Studio from your home screen, full screen, and even offline.</p>${installHow()}</div>` : ''}
     <div class="group" style="margin-top:4px">Train a muscle today</div>
     <div class="chips" style="margin-bottom:12px"><button class="chip ${focus ? '' : 'on'}" data-act="focus" data-v="">Auto plan</button>${L.FOCUS_GROUPS.map((g) => `<button class="chip ${focus === g ? 'on' : ''}" data-act="focus" data-v="${g}">${g}</button>`).join('')}</div>
     ${plan.limited ? `<p class="note">You have few ${esc(focus)} exercises with your equipment, so some moves here also work other muscles. Add gear in Me to unlock more.</p>` : ''}
@@ -139,7 +147,7 @@ function vLibrary() {
     <input type="search" id="q" placeholder="Search ${cat.length} exercises" value="${esc(libState.q)}" aria-label="Search exercises">
     <div class="chips" style="margin:12px 0"><button class="chip ${libState.muscle === '' ? 'on' : ''}" data-act="muscle" data-v="">All</button>${Object.keys(L.MUSCLE_GROUPS).map((m) => `<button class="chip ${libState.muscle === m ? 'on' : ''}" data-act="muscle" data-v="${m}">${m}</button>`).join('')}</div>
     <div class="row" style="margin-bottom:12px"><button class="chip ${libState.own ? 'on' : ''}" data-act="own">Only my equipment</button><span class="muted small">${res.length} exercises</span></div>
-    <div class="grid">${shown.map((e) => `<a class="ex" href="#/ex/${esc(e.s)}">${poster(e)}<div class="t"><b>${esc(e.n)}</b><span>${esc(e.p[0])} · ${esc(e.d)}</span></div></a>`).join('')}</div>
+    <div class="grid">${shown.map((e) => `<a class="ex" href="#/ex/${esc(e.s)}">${poster(e)}<div class="t"><b>${esc(e.n)}</b><span><i class="lv ${esc(e.d)}"></i>${esc(e.p[0])} · ${esc(e.d)}</span></div></a>`).join('')}</div>
     ${res.length === 0 ? '<p class="muted center" style="margin-top:30px">Nothing found. Try another search or turn off "Only my equipment".</p>' : ''}
     ${res.length > shown.length ? '<div class="row" style="margin-top:16px"><button class="btn grow" data-act="more">Show more</button></div>' : ''}`;
   const q = $('#q'); let t; q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { libState.q = q.value; libState.shown = 40; const pos = q.selectionStart; vLibrary(); const nq = $('#q'); nq.focus(); nq.setSelectionRange(pos, pos); }, 200); });
@@ -305,7 +313,7 @@ function finish() {
   history.push({ date: new Date().toISOString(), title: P.plan.title, template: P.plan.template, goal: profile.goal, seconds, sets: P.done, kcal, items: P.plan.items.map((i) => ({ id: i.id, name: i.name })) });
   store.set(K.history, history); store.set(K.loads, loads);
   const t = L.totals(history); beep(784, 160); setTimeout(() => beep(1046, 260), 180); say('Workout complete. Great work.');
-  overlay.innerHTML = `<div class="pl celebrate"><div class="big">🔥</div><h1>Workout complete</h1><p class="muted">${esc(P.plan.title)}</p>
+  overlay.innerHTML = `<div class="pl celebrate"><div class="confetti" aria-hidden="true">${Array.from({ length: 24 }, (_, k) => `<i style="--x:${(k * 41) % 100}%;--d:${(k % 6) * 0.12}s;--c:${['#c6ff3d', '#ffffff', '#7a9a2a', '#ffb020'][k % 4]}"></i>`).join('')}</div><div class="big">🔥</div><h1>Workout complete</h1><p class="muted">${esc(P.plan.title)}</p>
     <div class="tiles" style="margin-top:20px"><div class="tile"><b>${Math.round(seconds / 60)}</b><span>minutes</span></div><div class="tile"><b>${P.done}</b><span>sets done</span></div><div class="tile"><b>~${kcal}</b><span>kcal</span></div><div class="tile"><b>${L.streakWeeks(history)}</b><span>week streak · ${t.sessions} workouts</span></div></div>
     <div class="spacer"></div><button class="btn primary big" data-act="close">Done</button></div>`;
   P = null;

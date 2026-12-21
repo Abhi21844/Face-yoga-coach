@@ -67,12 +67,25 @@ function chestShape(up, lo, id) {
 }
 
 // opts: { region: 'upper'|'mid'|'lower' (chest only), height: px }
+const BACK_ONLY = new Set(['Back', 'Lower Back', 'Triceps', 'Glutes', 'Hamstrings', 'Calves']);
+const FRONT_ONLY = new Set(['Chest', 'Biceps', 'Quadriceps', 'Core', 'Adductors', 'Tibialis']);
+
+// one small body (front or back, whichever shows the muscles best) for thumbnails
+export function miniMap(ex, opts = {}) {
+  const main = ex.p.slice(0, 2), back = main.filter((m) => BACK_ONLY.has(m)).length, front = main.filter((m) => FRONT_ONLY.has(m)).length;
+  return mapForExercise(ex, { ...opts, view: back > front ? 'back' : 'front' });
+}
+
 export function bodyMap(primary = [], secondary = [], opts = {}) {
   const main = new Set(primary.map(norm)), help = new Set(secondary.map(norm).filter((m) => !main.has(m)));
   const id = ++uid, region = opts.region || 'mid', h = opts.height || 150;
   const front = view(FRONT, main, help, id, region) + chest(main, help, region, id);
   const back = view(BACK, main, help, id, region);
   const label = [...main].join(', ');
+  if (opts.view === 'front' || opts.view === 'back') {
+    const g = opts.view === 'front' ? front : back;
+    return `<svg class="bodymap mini" viewBox="2 0 96 216" height="${h}" role="img" aria-label="Muscle map (${opts.view}). Main muscles: ${label || 'none'}">${SIL}${g}</svg>`;
+  }
   return `<svg class="bodymap" viewBox="0 0 230 222" height="${h}" role="img" aria-label="Muscle map. Main muscles: ${label || 'none'}">`
     + `<g transform="translate(4 0)">${SIL}${front}</g><g transform="translate(126 0)">${SIL}${back}</g>`
     + `<text x="54" y="221" text-anchor="middle" font-size="9" fill="#9aa0ad" font-family="system-ui,sans-serif">FRONT</text>`
