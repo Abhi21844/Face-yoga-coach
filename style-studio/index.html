@@ -30,19 +30,21 @@
   <main>
     <!-- WELCOME -->
     <section id="welcome" class="screen">
-      <div class="card hero">
-        <p class="eyebrow">Your personal stylist</p>
-        <h1>Find the look that is unmistakably you.</h1>
-        <p class="muted">We read your face shape, skin tone and colouring, then recommend the haircut, beard, colour palette, outfits and accessories a stylist would choose for you.</p>
+      <div class="hero-dark">
+        <div class="avatar big" aria-hidden="true">A</div>
+        <p class="eyebrow gold">Personal style consultation</p>
+        <h1>Meet Alex, your personal stylist.</h1>
+        <p class="lead">Alex studies your face, colouring and build, tells you honestly how you look, and shows you your best version.</p>
+        <button id="btnStart" class="btn big gold">Begin my consultation</button>
+        <button id="btnContinue" class="btn ghost" hidden>Continue with my saved profile</button>
       </div>
-      <ul class="feature-list">
-        <li><b>Face shape &amp; features</b><span>Hair, beard and glasses that balance your proportions</span></li>
-        <li><b>Colour season</b><span>Your best (and worst) colours, tested against your own skin</span></li>
-        <li><b>Body &amp; personality</b><span>Fit, outfits and accessories that suit how you want to be seen</span></li>
-      </ul>
-      <button id="btnStart" class="btn big primary">Start my style analysis</button>
-      <p class="privacy">🔒 Your photo stays on this device and is never uploaded. Only your results are saved here, and you can clear them any time.</p>
-      <button id="btnContinue" class="btn secondary" hidden>View my saved style profile</button>
+      <ol class="journey">
+        <li><b>The conversation</b><span>Alex asks what you need: occasion, goals and budget.</span></li>
+        <li><b>The face scan</b><span>Face shape, skin tone and colouring, measured on your phone.</span></li>
+        <li><b>The verdict</b><span>How you look, what is working and what to change first, spoken and written.</span></li>
+        <li><b>See yourself</b><span>Realistic previews of a new beard, haircut or colour on your own photo.</span></li>
+      </ol>
+      <p class="privacy">🔒 Your photo stays on this device and is never uploaded, unless you choose a realistic preview. Only your results are saved here, and you can clear them any time.</p>
     </section>
 
     <!-- WIZARD -->
@@ -50,7 +52,17 @@
       <div class="progress"><span id="stepLabel">Step 1 of 5</span><div class="bar"><i id="barFill"></i></div></div>
 
       <div class="step" id="step1">
-        <h2>About you</h2>
+        <h2>Let's talk</h2>
+        <div class="bubble alex"><div class="bub-head"><b>Alex</b></div><p class="line">Hi, I'm Alex. Before I look at you, tell me what you need. It takes a minute.</p></div>
+        <label class="field-label">What are you styling for?</label>
+        <div class="chips" id="cOccasion"></div>
+        <label class="field-label">What would you like help with? <span class="opt">(pick any)</span></label>
+        <div class="chips" id="cGoals"></div>
+        <label class="field-label">Budget for new things</label>
+        <div class="chips" id="cBudget"></div>
+        <label class="field-label">Anything to avoid? <span class="opt">(optional)</span></label>
+        <div class="chips" id="cAvoid"></div>
+        <h3 class="section-title">A little about you</h3>
         <p class="muted">This tailors the advice, not who you are.</p>
         <label class="field-label">I want advice for</label>
         <div class="chips" id="cPresentation"></div>
@@ -173,7 +185,7 @@
     <button data-tab="hair"><i>✂</i><span>Hair</span></button>
     <button data-tab="colors"><i>◍</i><span>Colours</span></button>
     <button data-tab="outfits"><i>◈</i><span>Outfits</span></button>
-    <button data-tab="tryon"><i>◎</i><span>Try-on</span></button>
+    <button data-tab="tryon"><i>◎</i><span>See me</span></button>
   </nav>
 </div>
 <script type="module" src="app.js"></script>

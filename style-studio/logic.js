@@ -4,7 +4,7 @@ import {
   HAIR, HAIR_TEXTURE, HAIR_DENSITY, HAIR_COLOR_BY_FAMILY, BEARD, BEARD_JAW, BEARD_GROWTH,
   GLASSES, GLASSES_STYLES, HATS, EARRINGS, SEASONS, HAIR_COLORS, EYE_COLORS,
   ARCHETYPES, QUIZ, BODY_TYPES, BUILD, HEIGHT_NOTES, PROPORTION_NOTES, FACE_SHAPES,
-  WHATIF, an, HAIR_THINNING_MEN,
+  WHATIF, an, HAIR_THINNING_MEN, OCCASIONS, GOALS, BUDGET_ADVICE, FACE_STRENGTH,
 } from './data.js';
 
 /* ---------- Face landmarks (MediaPipe Face Landmarker, 478 points) ---------- */
@@ -294,7 +294,8 @@ export function buildOutfits(p, seasonName, archKey) {
   const vivid = byChroma(S.best);
   const calm = [...vivid].reverse();
   const deepest = byL(S.best)[0];
-  const boldish = archKey === 'bold' || archKey === 'creative';
+  const avoidBold = (p.consult && p.consult.avoid || []).includes('bold');
+  const boldish = !avoidBold && (archKey === 'bold' || archKey === 'creative');
   const lowContrast = p.contrastLevel === 'low';
   const topEveryday = boldish ? vivid[0] : calm[Math.min(1, calm.length - 1)];
   const accent = vivid[Math.min(2, vivid.length - 1)];
@@ -333,6 +334,8 @@ export function buildOutfits(p, seasonName, archKey) {
       piece('Finish', eve.extra, { n: S.metals[0], h: /silver|platinum|white/i.test(S.metals[0]) ? '#c4c8cf' : '#c9a24b' }),
     ], note: 'Evening works best in your deepest colours, with a single metal that matches your undertone.' },
   ];
+  const first = { work: 'Work', events: 'Evening', dating: 'Evening' }[p.consult && p.consult.occasion];
+  if (first) outfits.sort((x, y) => (y.occasion === first) - (x.occasion === first));
   return outfits;
 }
 
@@ -483,7 +486,9 @@ export function stylistScript(R, p) {
   const o = p.obs || null;
   const S = [];
   const add = (id, title, lines) => lines.length && S.push({ id, title, lines });
-  add('intro', 'Hello', [`Hi, I'm ${STYLIST_NAME}, your personal stylist.`, "Let me take a proper look at you. I will tell you what I see and how I would style you."]);
+  const V = verdict(R, p);
+  add('intro', 'Hello', [`Hi, I'm ${STYLIST_NAME}, your personal stylist.`, V.occasionLabel ? `You told me you are styling for ${V.occasionLabel.toLowerCase()}. Let me tell you honestly how you look, and how I would style you.` : 'Let me tell you honestly how you look, and how I would style you.']);
+  add('verdict', 'How you look', [`First impression: ${V.headline.replace(/\.$/, '')}.`, `What is working: ${list(V.strengths)}.`, `What I would work on first: ${V.priorities.map((x, i) => `${['One', 'Two', 'Three'][i]}, ${x.charAt(0).toLowerCase() + x.slice(1)}`).join('. ')}.`, V.occasionLine, `The best version of you is ${V.best}.`].filter(Boolean));
 
   const jaw = { strong: 'Your jawline is strong, which is a real asset. We will show it off.', soft: 'Your jawline is on the softer side, which gives you flexibility. A beard or the right cut can add structure if you want it.', medium: 'Your jawline is nicely defined without being harsh.' }[R.face.jawStrength];
   add('face', 'Your face', [`You have ${an(R.face.name.toLowerCase())} face. ${R.face.blurb}`, jaw]);
@@ -547,4 +552,87 @@ export function whatIf(kind, R, p) {
   if ((kind === 'hairShort' || kind === 'hairLong') && p.density && ['thinning', 'receding'].includes(p.density)) lines.push(kind === 'hairShort' ? 'Short also suits thinning hair. It looks thicker than length does.' : 'With thinning hair, length can make the thin areas more obvious. Keep it neat and well cut.');
   if (kind === 'hairLong' && p.texture === 'coily') lines.push('With coily hair, length shrinks, so plan for a shape that works at its natural length.');
   return lines;
+}
+
+/* ---------- Alex's verdict: how you look, honestly ---------- */
+export function verdict(R, p) {
+  const o = p.obs || {}, c = p.consult || {}, goals = c.goals || [];
+  const strengths = [];
+  if (R.face.jawStrength === 'strong') strengths.push('a strong, defined jawline');
+  if (o.eyes) strengths.push({ upturned: 'lifted, alert eyes', neutral: 'balanced, level eyes', downturned: 'soft, approachable eyes' }[o.eyes.level]);
+  if (o.texture && o.texture.level !== 'textured') strengths.push('healthy, even skin');
+  if (o.symmetry && o.symmetry.level === 'balanced') strengths.push('well-balanced features');
+  if (R.season.info.contrastLevel === 'high') strengths.push('striking natural contrast');
+  strengths.push(FACE_STRENGTH[R.face.shape].charAt(0).toLowerCase() + FACE_STRENGTH[R.face.shape].slice(1));
+  strengths.push(`${R.season.name} colouring that glows in the right shades`);
+  const pri = {};
+  const h = R.hair[0];
+  if (h) pri.hair = `Move to ${low(h.do[0][0])}: ${low(h.do[0][1].replace(/\.$/, ''))}`;
+  if (R.beard && R.beard.show) pri.beard = `Try ${low(R.beard.do[0][0])}: ${low(R.beard.do[0][1].replace(/\.$/, ''))}`;
+  else if (R.beard) pri.beard = 'Keep the clean shave sharp, with a tidy neckline and well-groomed brows';
+  pri.wardrobe = `Build your wardrobe around ${list(R.season.best.slice(0, 3).map((x) => x.n.toLowerCase()))}, and keep ${R.season.avoid[0].n.toLowerCase()} away from your face`;
+  if (o.circles && o.circles.level !== 'minimal') pri.skin = 'Freshen the under-eye area with sleep, water, sunscreen and a light concealer';
+  else if (o.texture && o.texture.level === 'textured') pri.skin = 'Start a simple daily skin routine: cleanser, moisturiser and sunscreen';
+  else pri.skin = 'Protect your skin with daily sunscreen and moisturiser to keep it even';
+  if (R.body) pri.fit = `Get the fit right for your ${R.body.name.toLowerCase()} shape: ${low(R.body.do[0])}`;
+  const order = [];
+  const goalMap = { hair: ['hair'], beard: ['beard'], skin: ['skin'], wardrobe: ['wardrobe', 'fit'], confidence: ['hair', 'wardrobe', 'beard'] };
+  for (const g of goals) for (const k of goalMap[g] || []) if (pri[k] && !order.includes(k)) order.push(k);
+  for (const k of ['hair', 'beard', 'wardrobe', 'skin', 'fit']) if (pri[k] && !order.includes(k)) order.push(k);
+  const occ = OCCASIONS.find((x) => x[0] === c.occasion);
+  const occasionLine = { everyday: 'For everyday life, simple pieces in your palette colours will do most of the work.', work: 'For work, polish matters most: a sharp cut, clean grooming and well-fitted tailoring in your deeper colours.', events: 'For events, lean on your deepest colours and one standout piece, with grooming at its best.', dating: 'For dates and nights out, confidence and fit beat trends: your best colour near your face, and one detail that is yours.', refresh: 'For a full image refresh, start with hair and colour, then fit, then accessories.' }[c.occasion] || '';
+  const best = `${h ? low(h.do[0][0]) : 'a clean, confident look'}${R.beard && R.beard.show ? `, ${low(R.beard.do[0][0])}` : ''}, ${R.season.best[0].n.toLowerCase()} next to your face and ${R.accessories.metals[0].toLowerCase()} accents`;
+  return {
+    headline: `${cap(an(R.face.name.toLowerCase()))} face, ${R.season.name} colouring, and a ${R.personality.primary.name.replace('The ', '').toLowerCase()} spirit.`,
+    strengths: strengths.slice(0, 3), priorities: order.slice(0, 3).map((k) => pri[k]),
+    best, occasionLine, occasionLabel: occ ? occ[1] : '',
+    budgetAdvice: BUDGET_ADVICE[c.budget] || '',
+  };
+}
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/* ---------- Realistic preview (Google image AI): prompt and response handling ---------- */
+export const PREVIEW_KINDS = { beardLong: 'Long beard', beardFull: 'Fuller beard', beardStubble: 'Stubble', cleanShaven: 'Clean-shaven', hairShort: 'Short hair', hairLong: 'Longer hair', hairColour: 'Hair colour for you', topColour: 'Top in your colour', custom: 'My own idea' };
+export function previewKinds(p) { return Object.keys(PREVIEW_KINDS).filter((k) => p.presentation !== 'women' || !(k.startsWith('beard') || k === 'cleanShaven')); }
+export function previewPrompt(kind, R, p, custom = '') {
+  const hair = (HAIR_COLORS.find((x) => x.id === (p.colors && p.colors.hair)) || { name: 'natural' }).name.toLowerCase();
+  const shape = R.face.name.toLowerCase();
+  const top = R.outfits[0].pieces[0];
+  const hairSeason = { spring: 'warm golden brown', summer: 'soft ash brown', autumn: 'rich chestnut brown', winter: 'deep cool espresso brown' }[R.season.family];
+  const change = {
+    beardLong: `Give the person a long, full, well-groomed beard with a tapered shape and a clean neckline, in a colour that matches their ${hair} hair. Keep it natural, with realistic hair texture.`,
+    beardFull: `Give the person a fuller, neatly shaped beard of medium length, in a colour that matches their ${hair} hair.`,
+    beardStubble: 'Give the person a short, even, heavy-stubble beard, realistic and natural.',
+    cleanShaven: 'Make the person clean-shaven, with smooth natural skin.',
+    hairShort: `Give the person a short, neat, modern haircut that suits ${an(shape)} face, in the same hair colour.`,
+    hairLong: `Give the person longer hair at a natural length that suits ${an(shape)} face, in the same hair colour, with realistic texture.`,
+    hairColour: `Change only the hair colour to ${hairSeason}, keeping the same haircut and texture.`,
+    topColour: `Dress the person in a well-fitted ${low(top.item)} in ${top.color.n.toLowerCase()} (${top.color.h}), with the neckline clearly visible. Keep the head, face and background unchanged.`,
+    custom: String(custom || '').replace(/[\r\n]+/g, ' ').slice(0, 200),
+  }[kind];
+  if (!change) return '';
+  return `Edit this photograph of a real person. Keep it the SAME person: identical face shape, facial features, skin tone, skin texture, eye colour, expression, head pose, lighting, camera angle and background. Change ONLY this: ${change} The result must be a natural, photorealistic photograph, not a drawing, filter or cartoon.`;
+}
+export function geminiRequest(prompt, base64Jpeg) {
+  return { contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType: 'image/jpeg', data: base64Jpeg } }] }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'] } };
+}
+export function parseGeminiImage(j) {
+  if (!j || typeof j !== 'object') return { error: 'Google sent an empty reply. Please try again.' };
+  if (j.error) return { error: j.error.message || 'The request failed.', code: j.error.code };
+  if (j.promptFeedback && j.promptFeedback.blockReason) return { error: `Google blocked this request (${j.promptFeedback.blockReason}). Try a different photo or wording.` };
+  const cand = (j.candidates || [])[0] || {};
+  const parts = (cand.content && cand.content.parts) || [];
+  const img = parts.find((x) => x.inlineData || x.inline_data);
+  if (img) { const d = img.inlineData || img.inline_data; return { mime: d.mimeType || d.mime_type || 'image/png', data: d.data }; }
+  const text = parts.map((x) => x.text).filter(Boolean).join(' ');
+  return { error: text ? `Google replied with words instead of a picture: "${text.slice(0, 160)}"` : `No picture came back${cand.finishReason ? ` (${cand.finishReason})` : ''}. Please try again.` };
+}
+export function geminiErrorMessage(status, apiMsg) {
+  if (status === 400 && /api key|API_KEY/i.test(apiMsg || '')) return 'Google did not accept that key. Check you pasted it fully.';
+  if (status === 400) return `Google could not process this request. ${apiMsg || ''}`.trim();
+  if (status === 401 || status === 403) return 'Google rejected the key, or it is not allowed to make pictures. Check the key and that image generation is enabled for it.';
+  if (status === 404) return 'That image model name was not found. Change the model name in the settings below.';
+  if (status === 429) return 'You have reached the free limit for now. Wait a minute, or enable billing on your Google AI account.';
+  if (status >= 500) return 'Google is busy right now. Please try again in a moment.';
+  return `Something went wrong (code ${status}). ${apiMsg || ''}`.trim();
 }

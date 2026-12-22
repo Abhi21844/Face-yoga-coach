@@ -132,3 +132,38 @@ select { font: inherit; padding: 10px 12px; border: 1px solid var(--line); borde
 .tabbar button { font-size: .8rem; }
 details summary { cursor: pointer; margin-top: 6px; }
 @media (min-width: 900px) { #app { max-width: 720px; } .tabbar { max-width: 720px; } body { font-size: 18px; } .tabbar button { font-size: .95rem; padding: 10px 0; } }
+
+/* ---- Professional polish ---- */
+.hero-dark { background: radial-gradient(120% 90% at 100% 0%, #3a2f24 0%, #1c1a19 55%, #141316 100%); color: #f7f4ef; border-radius: 24px; padding: 30px 22px 22px; margin-bottom: 18px; box-shadow: 0 10px 30px rgba(20,19,22,.25); }
+.hero-dark h1 { font-size: 2.1rem; line-height: 1.08; margin: .2em 0 .35em; }
+.hero-dark .lead { color: #d9d2c7; font-size: 1.05rem; margin-bottom: 1.2em; }
+.eyebrow.gold { color: #cfae78; }
+.avatar.big { width: 64px; height: 64px; font-size: 2rem; background: linear-gradient(145deg, #cfae78, #9a7a45); color: #1c1a19; margin-bottom: 14px; }
+.btn.gold { background: linear-gradient(145deg, #d8b97f, #b08d57); color: #1c1a19; border-color: #b08d57; box-shadow: 0 4px 14px rgba(176,141,87,.35); }
+.btn.ghost { background: transparent; color: #f7f4ef; border-color: rgba(247,244,239,.35); }
+.journey { list-style: none; counter-reset: j; padding: 0; margin: 0 0 14px; }
+.journey li { counter-increment: j; position: relative; padding: 14px 0 14px 52px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; }
+.journey li::before { content: counter(j); position: absolute; left: 0; top: 14px; width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--gold); color: var(--gold); display: grid; place-items: center; font-family: var(--serif); font-size: 1.05rem; }
+.journey b { font-family: var(--serif); font-size: 1.1rem; } .journey span { color: var(--muted); font-size: .93rem; }
+.opt { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.bubble.alex { border-radius: 18px 18px 18px 4px; background: var(--card); }
+.stylist-head { display: flex; gap: 14px; align-items: center; margin: 6px 0 14px; }
+.stylist-head .avatar { width: 54px; height: 54px; }
+.verdict-card { border-top: 3px solid var(--gold); }
+.vc-top { display: flex; gap: 14px; align-items: center; margin-bottom: 6px; }
+.vc-top canvas { width: 88px; height: 110px; border-radius: 12px; background: var(--line); flex: none; }
+.vc-top h3 { font-size: 1.25rem; line-height: 1.2; margin: 0; }
+.label { text-transform: uppercase; letter-spacing: .1em; font-size: .72rem; color: var(--muted); font-weight: 600; margin: 14px 0 6px; }
+.check, .num-list { margin: 0; padding: 0; list-style: none; }
+.check li { padding: 4px 0 4px 26px; position: relative; } .check li::before { content: "✓"; position: absolute; left: 0; color: var(--good); font-weight: 700; }
+.num-list { counter-reset: n; } .num-list li { counter-increment: n; padding: 6px 0 6px 30px; position: relative; }
+.num-list li::before { content: counter(n); position: absolute; left: 0; top: 7px; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: .78rem; display: grid; place-items: center; }
+.verdict-card .line { padding: 4px 6px; border-radius: 10px; margin: 0; transition: background .2s; }
+.verdict-card .line.speaking { background: rgba(176,141,87,.24); }
+.pv-card { border-top: 3px solid var(--gold); }
+.check-row { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0; font-size: .92rem; } .check-row input { margin-top: 4px; width: 20px; height: 20px; flex: none; }
+.ba { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; } .ba figure { margin: 0; } .ba img { width: 100%; border-radius: 14px; display: block; background: var(--line); }
+.ba figcaption { text-align: center; font-size: .8rem; color: var(--muted); margin-top: 6px; }
+.spinner { width: 34px; height: 34px; margin: 18px auto; border: 3px solid var(--line); border-top-color: var(--gold); border-radius: 50%; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
