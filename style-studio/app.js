@@ -1,3 +1,12 @@
+// Show any unexpected error on screen, so a screenshot tells us what went wrong.
+const VERSION = '2026.12.25-b';
+function showFatal(msg) {
+  let b = document.getElementById('errBanner');
+  if (!b) { b = document.createElement('div'); b.id = 'errBanner'; b.className = 'err-banner'; b.setAttribute('role', 'alert'); document.body.prepend(b); }
+  b.textContent = `Something went wrong: ${msg} (app version ${VERSION}). Please send a screenshot of this.`;
+}
+window.addEventListener('error', (e) => showFatal(e.message || String(e.error)));
+window.addEventListener('unhandledrejection', (e) => showFatal((e.reason && e.reason.message) || String(e.reason)));
 import * as L from './logic.js';
 import * as W from './wardrobe.js';
 import { WHATIF, OCCASIONS, GOALS, AVOIDS, BUDGETS } from './data.js';
@@ -785,12 +794,13 @@ function setKey(v) { gKey = v; if (!KIOSK) store.set('ss.gkey', v); }
 const keyBoxHtml = (why) => `<div class="note keybox"><b>Google key needed</b><p class="small" style="margin:6px 0">${why} It stays on this device. Create one at <b>aistudio.google.com/apikey</b>, paste it here and press Save.</p><div class="inline"><input class="kbInput" type="password" autocomplete="off" placeholder="Paste your Google AI key" aria-label="Google AI key" style="flex:1;width:auto"><button class="btn primary kbSave" style="width:auto;margin:0">Save</button></div></div>`;
 function bindKeyBox(root, done) { const b = root.querySelector('.kbSave'); if (b) b.onclick = () => { const v = root.querySelector('.kbInput').value.trim(); if (v.length >= 20) { setKey(v); done(); } else root.querySelector('.kbInput').focus(); }; }
 
-const memDb = new Map(); let dbPromise = null;
-const idbOpen = () => dbPromise || (dbPromise = new Promise((res, rej) => { try { const r = indexedDB.open('stylestudio', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }));
+const memDb = new Map(); let dbPromise = null, idbBroken = false;
+const withTimeout = (p, ms = 2500) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('storage timeout')), ms))]);
+const idbOpen = () => dbPromise || (dbPromise = new Promise((res, rej) => { try { const r = indexedDB.open('stylestudio', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); r.onblocked = () => rej(new Error('blocked')); } catch (e) { rej(e); } }));
 const idb = {
-  async get(k) { if (KIOSK) return memDb.get(k); try { const db = await idbOpen(); return await new Promise((res, rej) => { const r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); } catch { return memDb.get(k); } },
-  async set(k, v) { memDb.set(k, v); if (KIOSK) return; try { const db = await idbOpen(); await new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); }); } catch { /* memory copy kept */ } },
-  async del(k) { memDb.delete(k); if (KIOSK) return; try { const db = await idbOpen(); await new Promise((res) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').delete(k); t.oncomplete = res; t.onerror = res; }); } catch { /* ignore */ } },
+  async get(k) { if (KIOSK || idbBroken) return memDb.get(k); try { const db = await withTimeout(idbOpen()); return await withTimeout(new Promise((res, rej) => { const r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); })); } catch { idbBroken = true; return memDb.get(k); } },
+  async set(k, v) { memDb.set(k, v); if (KIOSK || idbBroken) return; try { const db = await withTimeout(idbOpen()); await withTimeout(new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); })); } catch { idbBroken = true; } },
+  async del(k) { memDb.delete(k); if (KIOSK || idbBroken) return; try { const db = await withTimeout(idbOpen()); await withTimeout(new Promise((res) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').delete(k); t.oncomplete = res; t.onerror = res; })); } catch { idbBroken = true; } },
 };
 const dayKey = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 let wearMem = [];
@@ -874,6 +884,8 @@ async function renderWardrobe(R, el) {
   el.innerHTML = `<h2>Your wardrobe</h2><p class="muted">Add photos of your clothes, shoes and belts. Laid flat, on a hanger or several together all work. ${gKey ? 'Alex recognises everything automatically.' : ''}</p>
     ${gKey ? '' : '<div id="wdKey"></div>'}
     <button class="btn big gold" id="wdAdd">Add photos</button><input id="wdFile" type="file" accept="image/*" multiple hidden>
+    ${gKey ? '<p class="muted small">Google key saved ✓</p>' : ''}
+    <div class="spinner" id="wdSpin" aria-hidden="true" hidden></div>
     <p id="wdStatus" class="muted small" role="status" aria-live="polite"></p><p id="wdErr" class="error" role="alert" hidden></p>
     <div id="wdTag"></div><div id="wdGrid"></div>
     <dialog id="wdDlg" class="dlg"></dialog>`;
@@ -888,14 +900,14 @@ async function renderWardrobe(R, el) {
   $('wdAdd').onclick = () => $('wdFile').click();
   $('wdFile').onchange = async (e) => {
     const files = [...e.target.files].slice(0, 12); e.target.value = ''; if (!files.length) return;
-    const status = (t) => { $('wdStatus').textContent = t; }, err = $('wdErr'); err.hidden = true;
+    const status = (t) => { $('wdStatus').textContent = t; $('wdSpin').hidden = !t || /^Added|^$/.test(t); }, err = $('wdErr'); err.hidden = true;
     try {
-      status('Preparing your photos…');
+      status(`Got ${files.length} photo${files.length === 1 ? '' : 's'}. Preparing…`);
       const canvases = []; for (const f of files) canvases.push(await fileToCanvas(f));
       if (gKey) { const n = await aiCatalogue(canvases, status); status(`Added ${n} item${n === 1 ? '' : 's'} to your wardrobe.`); grid(); }
       else { status(''); quickTag(canvases, $('wdTag'), (n) => { status(`Added ${n} item${n === 1 ? '' : 's'}.`); grid(); }); }
     } catch (ex) {
-      status(''); err.textContent = `${ex.message || 'Something went wrong.'} You can tag the photos yourself instead.`; err.hidden = false;
+      status(''); $('wdSpin').hidden = true; err.textContent = `${ex.message || 'Something went wrong.'} You can tag the photos yourself instead.`; err.hidden = false;
       try { const canvases = []; for (const f of files) canvases.push(await fileToCanvas(f)); quickTag(canvases, $('wdTag'), (n) => { status(`Added ${n} item${n === 1 ? '' : 's'}.`); err.hidden = true; grid(); }); } catch { /* keep the error */ }
     }
   };
@@ -981,14 +993,15 @@ function renderMore(R, el) {
     <h3 class="section-title">Settings</h3>
     <div class="card" id="setCard">
       <p><b>Google key:</b> ${gKey ? 'saved on this device' : 'not added yet'}</p>
-      ${gKey ? '<button class="btn secondary" id="setForget">Remove my key</button>' : '<div id="setKey"></div>'}
+      ${gKey ? '<button class="btn secondary" id="setTest">Test my key</button><p id="setTestOut" class="small" role="status" aria-live="polite"></p><button class="btn secondary" id="setForget">Remove my key</button>' : '<div id="setKey"></div>'}
       <details class="muted small"><summary>Model names</summary><label class="field-label" for="setText">Reads photos (text model)</label><input id="setText" type="text" value="${gTextModel}" style="width:100%"><label class="field-label" for="setImg">Makes pictures (image model)</label><input id="setImg" type="text" value="${gModel}" style="width:100%"></details>
       <label class="check-row"><input type="checkbox" id="setSelfie" ${store.get('ss.selfie') === '1' ? 'checked' : ''} ${S.photo ? '' : 'disabled'}> <span>Remember my selfie on this device, so I do not need to scan again${S.photo ? '' : ' (scan a selfie first)'}.</span></label>
       <button class="btn secondary" id="setEdit">Edit my details</button>
       <button class="btn secondary" id="setRescan">Redo my selfie</button>
       <button class="btn secondary" id="setClear">Clear everything on this device</button>
-    </div>${DISCLAIMER}`;
+    </div><p class="muted small" style="text-align:center">App version ${VERSION}</p>${DISCLAIMER}`;
   el.querySelectorAll('.menu-item').forEach((b) => { b.onclick = () => setTab(b.dataset.go); });
+  if (gKey) $('setTest').onclick = async () => { const out = $('setTestOut'); out.textContent = 'Testing…'; try { const j = await gemini('text', { contents: [{ parts: [{ text: 'Reply with the single word OK.' }] }] }); const t = (((j.candidates || [])[0] || {}).content || {}).parts; out.textContent = t && t.length ? `Your key works ✓ (reading model: ${gTextModel}). Picture-making uses ${gModel} and may need billing turned on.` : 'Google answered but with no text. Try again.'; out.style.color = 'var(--good)'; } catch (e) { out.textContent = e.message; out.style.color = 'var(--bad)'; } };
   if (gKey) $('setForget').onclick = () => { gKey = ''; store.del('ss.gkey'); store.del('ss.gconsent'); renderMore(R, el); }; else { $('setKey').innerHTML = keyBoxHtml('Needed for reading your wardrobe photos and for realistic pictures.'); bindKeyBox($('setKey'), () => renderMore(R, el)); }
   const nm = (id, key, set) => { $(id).onchange = (e) => { const v = e.target.value.trim(); if (/^[a-z0-9._-]+$/i.test(v)) { set(v); store.set(key, v); } else e.target.value = key === 'ss.gtext' ? gTextModel : gModel; }; };
   nm('setText', 'ss.gtext', (v) => { gTextModel = v; }); nm('setImg', 'ss.gmodel', (v) => { gModel = v; });
