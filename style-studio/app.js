@@ -1,5 +1,5 @@
 // Show any unexpected error on screen, so a screenshot tells us what went wrong.
-const VERSION = '2026.12.25-b';
+const VERSION = '2026.12.25-c';
 function showFatal(msg) {
   let b = document.getElementById('errBanner');
   if (!b) { b = document.createElement('div'); b.id = 'errBanner'; b.className = 'err-banner'; b.setAttribute('role', 'alert'); document.body.prepend(b); }
@@ -185,7 +185,7 @@ $('inHeight').oninput = (e) => {
 };
 
 /* Step 2: scan */
-let stream = null, camOn = false, okSince = 0, lastT = 0, camToken = 0;
+let stream = null, camOn = false, okSince = 0, lastT = 0, camToken = 0, camStart = 0;
 const probe = document.createElement('canvas');
 function showScanPane(name) {
   $('scanStart').hidden = name !== 'start'; $('scanCam').hidden = name !== 'cam'; $('scanDone').hidden = name !== 'done';
@@ -201,11 +201,13 @@ function renderStep2() {
   const keep = $('btnKeepSaved'); keep.hidden = !!S.lm || !(P.face && P.colors);
 }
 $('btnUpload').onclick = () => $('fileFace').click();
-$('fileFace').onchange = async (e) => {
+const handleFace = async (e) => {
   const f = e.target.files && e.target.files[0]; e.target.value = '';
   if (!f) return;
   try { await analysePhoto(await fileToCanvas(f)); } catch (err) { scanFailed(err); }
 };
+$('fileFace').onchange = handleFace; $('fileNative').onchange = handleFace;
+$('btnNative').onclick = () => $('fileNative').click();
 $('btnHomeBack').onclick = () => { stopCamera(); S.quick = false; showScreen('welcome'); };
 $('btnKeepSaved').onclick = () => { S.manual = true; S.step = 3; renderStep(); };
 $('btnSkipScan').onclick = () => {
@@ -320,7 +322,7 @@ async function startCamera() {
     if (token !== camToken) { st.getTracks().forEach((t) => t.stop()); return; } // cancelled while asking for the camera
     stream = st;
     const v = $('video'); v.srcObject = stream; await v.play();
-    camOn = true; okSince = 0; requestAnimationFrame(camLoop);
+    camOn = true; okSince = 0; camStart = performance.now(); requestAnimationFrame(camLoop);
   } catch (e) {
     stopCamera(); showScanPane('start');
     scanError(e && e.name === 'NotAllowedError' ? 'Camera access was blocked. Allow it in your browser settings, or upload a photo instead.' : (e && e.message) || 'Could not start the camera.');
@@ -340,7 +342,9 @@ function camLoop(t) {
 function setCam(ok, msg) {
   $('camMsg').textContent = msg; $('guide').classList.toggle('ok', ok);
   if (ok) okSince = okSince || performance.now(); else okSince = 0;
-  $('btnCapture').disabled = !(ok && performance.now() - okSince > 500);
+  const waited = performance.now() - camStart > 6000; // never leave the person stuck
+  $('btnCapture').disabled = !((ok && performance.now() - okSince > 500) || waited);
+  if (waited && !ok) $('camMsg').textContent = `${msg} (you can take the photo now)`;
 }
 function evalFrame() {
   const v = $('video'), vw = v.videoWidth, vh = v.videoHeight;
@@ -607,6 +611,7 @@ function renderTryOn(R, el) {
   tryState.custom = tryState.custom || R.season.best[3].h;
   el.innerHTML = `<h2>See yourself</h2>
     <div id="previewBox"></div>
+    <details class="drawings"><summary><b>Quick drawings</b> <span class="muted small">(simple sketches, not realistic)</span></summary>
     <h3 class="section-title">Glasses</h3>
     <canvas id="glassCanvas" class="tryon-canvas"></canvas>
     <div class="chips" id="tStyle"></div>
@@ -616,7 +621,7 @@ function renderTryOn(R, el) {
     <p class="muted small">Your recommended tops held up to your own face, the way stylists drape fabric under your chin: the right ones brighten your skin and eyes; the wrong ones make you look tired. Pick any colour to test.</p>
     <div class="drape-strip" id="drape"></div>
     <div class="colour-input"><input type="color" id="customColor" value="${tryState.custom}" aria-label="Pick a colour to test"><span class="muted small">Pick any colour (a shirt, a tie…)</span></div>
-    <div class="verdict" id="verdict"></div>${DISCLAIMER}`;
+    <div class="verdict" id="verdict"></div></details>${DISCLAIMER}`;
   renderPreview($('previewBox'), R);
   const drawAll = () => { drawGlassesCanvas(); drawDrape(R); };
   const styleOpts = Object.entries(GLASSES_STYLES).map(([k, n]) => [k, (recStyles.includes(k) ? '★ ' : '') + n]);
@@ -733,7 +738,7 @@ async function generatePreview(R) {
   const kind = pv.kind, custom = $('pvCustom') ? $('pvCustom').value : '';
   if (kind === 'custom' && !custom.trim()) { $('pvStatus').textContent = 'Describe your idea first.'; return; }
   const prompt = L.previewPrompt(kind, R, P, custom);
-  pv.busy = true; $('pvGo').disabled = true; $('pvStatus').textContent = 'Alex is working on it… this takes 10 to 30 seconds.'; $('pvResult').innerHTML = '<div class="spinner" aria-hidden="true"></div>';
+  pv.busy = true; $('pvGo').disabled = true; $('pvStatus').className = 'muted small'; $('pvStatus').textContent = 'Alex is working on it… this takes 10 to 30 seconds.'; $('pvResult').innerHTML = '<div class="spinner" aria-hidden="true"></div>';
   try {
     const before = photoBase64(1024);
     const j = await gemini('image', L.geminiRequest(prompt, before.split(',')[1]));
@@ -744,7 +749,7 @@ async function generatePreview(R) {
     showPreviewResult(R);
   } catch (e) {
     $('pvResult').innerHTML = ''; pv.result = null;
-    $('pvStatus').textContent = e.message;
+    $('pvStatus').className = 'small error'; $('pvStatus').textContent = e.message;
   } finally { pv.busy = false; if ($('pvGo')) $('pvGo').disabled = store.get('ss.gconsent') !== '1'; }
 }
 function showPreviewResult(R) {
@@ -809,7 +814,7 @@ const wear = {
   add(ids) { const a = wear.get().filter((x) => x.date !== dayKey()); a.push({ date: dayKey(), ids }); const keep = a.slice(-14); if (KIOSK) wearMem = keep; else store.set('ss.wear', JSON.stringify(keep)); },
 };
 const WD = { items: [], loaded: false };
-async function loadWardrobe() { if (WD.loaded) return; const v = await idb.get('wardrobe'); WD.items = Array.isArray(v) ? v.filter((i) => i && i.id && i.thumb && W.CATS[i.cat]) : []; WD.loaded = true; }
+async function loadWardrobe() { if (WD.loaded) return; const v = await idb.get('wardrobe'); WD.items = Array.isArray(v) ? v.filter((i) => i && i.id && i.thumb && (i.cat === 'untagged' || W.CATS[i.cat])) : []; WD.loaded = true; }
 const saveWardrobe = () => idb.set('wardrobe', WD.items);
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `i${Date.now()}${Math.random().toString(16).slice(2)}`);
 const SLOT = { top: 'Top', bottom: 'Bottom', onepiece: 'Outfit', outer: 'Layer', shoes: 'Shoes', belt: 'Belt', accessory: 'Accessory' };
@@ -883,6 +888,7 @@ async function renderWardrobe(R, el) {
   await loadWardrobe();
   el.innerHTML = `<h2>Your wardrobe</h2><p class="muted">Add photos of your clothes, shoes and belts. Laid flat, on a hanger or several together all work. ${gKey ? 'Alex recognises everything automatically.' : ''}</p>
     ${gKey ? '' : '<div id="wdKey"></div>'}
+    <details class="card howto"><summary><b>How to photograph your clothes</b></summary><ul class="small muted"><li>One item per photo works best (two or three together is fine).</li><li>Lay it flat on a bed or floor, or hang it up, with a plain background.</li><li>Use daylight, and fill most of the photo with the item.</li><li>Shoes side by side, belts coiled or hung.</li><li>You can pick many photos at once.</li></ul></details>
     <button class="btn big gold" id="wdAdd">Add photos</button><input id="wdFile" type="file" accept="image/*" multiple hidden>
     ${gKey ? '<p class="muted small">Google key saved ✓</p>' : ''}
     <div class="spinner" id="wdSpin" aria-hidden="true" hidden></div>
@@ -893,7 +899,7 @@ async function renderWardrobe(R, el) {
   const grid = () => {
     const g = $('wdGrid'); if (!g) return;
     if (!WD.items.length) { g.innerHTML = '<div class="card"><p class="muted">Nothing here yet. Add 5 to 10 photos to start. You can always add more later.</p></div>'; return; }
-    g.innerHTML = Object.entries(W.CATS).map(([cat, label]) => { const its = WD.items.filter((i) => i.cat === cat); return its.length ? `<h3 class="section-title">${label} <span class="muted small">${its.length}</span></h3><div class="wd-grid">${its.map((i) => `<figure class="wd-item"><button class="wd-open" data-id="${i.id}" aria-label="Edit ${i.name}"><img src="${i.thumb}" alt="${i.name}"></button><figcaption>${i.name}</figcaption></figure>`).join('')}</div>` : ''; }).join('');
+    g.innerHTML = [['untagged', 'Needs a tag (tap a photo to set its type)'], ...Object.entries(W.CATS)].map(([cat, label]) => { const its = WD.items.filter((i) => i.cat === cat); return its.length ? `<h3 class="section-title">${label} <span class="muted small">${its.length}</span></h3><div class="wd-grid">${its.map((i) => `<figure class="wd-item"><button class="wd-open" data-id="${i.id}" aria-label="Edit ${i.name}"><img src="${i.thumb}" alt="${i.name}"></button><figcaption>${i.name}</figcaption></figure>`).join('')}</div>` : ''; }).join('');
     g.querySelectorAll('.wd-open').forEach((b) => { b.onclick = () => editItem(b.dataset.id, grid); });
   };
   grid();
@@ -901,14 +907,18 @@ async function renderWardrobe(R, el) {
   $('wdFile').onchange = async (e) => {
     const files = [...e.target.files].slice(0, 12); e.target.value = ''; if (!files.length) return;
     const status = (t) => { $('wdStatus').textContent = t; $('wdSpin').hidden = !t || /^Added|^$/.test(t); }, err = $('wdErr'); err.hidden = true;
+    status(`Got ${files.length} photo${files.length === 1 ? '' : 's'}. Preparing…`);
+    const canvases = [];
+    try { for (const f of files) canvases.push(await fileToCanvas(f)); }
+    catch (ex) { status(''); err.textContent = `${ex.message || 'A photo could not be read.'} Try a JPEG or PNG photo.`; err.hidden = false; return; }
     try {
-      status(`Got ${files.length} photo${files.length === 1 ? '' : 's'}. Preparing…`);
-      const canvases = []; for (const f of files) canvases.push(await fileToCanvas(f));
       if (gKey) { const n = await aiCatalogue(canvases, status); status(`Added ${n} item${n === 1 ? '' : 's'} to your wardrobe.`); grid(); }
       else { status(''); quickTag(canvases, $('wdTag'), (n) => { status(`Added ${n} item${n === 1 ? '' : 's'}.`); grid(); }); }
     } catch (ex) {
-      status(''); $('wdSpin').hidden = true; err.textContent = `${ex.message || 'Something went wrong.'} You can tag the photos yourself instead.`; err.hidden = false;
-      try { const canvases = []; for (const f of files) canvases.push(await fileToCanvas(f)); quickTag(canvases, $('wdTag'), (n) => { status(`Added ${n} item${n === 1 ? '' : 's'}.`); err.hidden = true; grid(); }); } catch { /* keep the error */ }
+      // Never lose the photos: keep them untagged so they can be tagged by hand.
+      for (const c of canvases) { const hex = dominantHex(c, null); WD.items.push({ id: newId(), thumb: cropThumb(c, null).toDataURL('image/jpeg', 0.85), hex, colorName: FAM_NAME[W.colorFamily(hex)] || '', cat: 'untagged', name: 'Photo to tag', pattern: 'solid', formality: 2, occasions: ['casual'], warmth: 2 }); }
+      await saveWardrobe(); grid(); status('');
+      err.textContent = `Google could not read them: ${ex.message || 'something went wrong'} Your ${canvases.length} photo${canvases.length === 1 ? ' is' : 's are'} saved under "Needs a tag". Tap each one to choose its type, or fix the key in More and add them again.`; err.hidden = false;
     }
   };
 }
@@ -918,7 +928,7 @@ function editItem(id, after) {
   dlg.innerHTML = `<img src="${it.thumb}" alt="" style="width:100%;max-height:220px;object-fit:contain;border-radius:12px"><label class="field-label" for="eiName">Name</label><input id="eiName" type="text" value="${it.name.replace(/"/g, '&quot;')}" style="width:100%"><label class="field-label">Type</label><div class="chips tight" id="eiCat"></div><label class="field-label">Suits</label><div class="chips tight" id="eiOcc"></div><div class="row" style="margin-top:14px"><button class="btn primary" id="eiSave">Save</button><button class="btn secondary" id="eiDel">Remove</button></div><button class="btn link" id="eiClose">Close</button>`;
   chipGroup($('eiCat'), CAT_CHIPS, draft.cat, (v) => { draft.cat = v; });
   multiChips($('eiOcc'), W.W_OCC.map((o) => [o, o.charAt(0).toUpperCase() + o.slice(1)]), draft.occasions, () => {});
-  $('eiSave').onclick = async () => { it.name = $('eiName').value.trim().slice(0, 60) || it.name; it.cat = draft.cat; it.occasions = draft.occasions.length ? draft.occasions : ['casual']; await saveWardrobe(); dlg.close(); after(); };
+  $('eiSave').onclick = async () => { it.name = $('eiName').value.trim().slice(0, 60) || it.name; if (it.cat === 'untagged' && draft.cat !== 'untagged') { const d = W.defaultsFor(draft.cat, draft.occasions); it.formality = d.formality; it.warmth = d.warmth; if (it.name === 'Photo to tag') it.name = `${it.colorName} ${W.CATS[draft.cat].toLowerCase().replace(/s$/, '')}`.trim(); } it.cat = draft.cat; it.occasions = draft.occasions.length ? draft.occasions : ['casual']; await saveWardrobe(); dlg.close(); after(); };
   $('eiDel').onclick = async () => { WD.items = WD.items.filter((x) => x.id !== id); await saveWardrobe(); dlg.close(); after(); };
   $('eiClose').onclick = () => dlg.close();
   dlg.showModal ? dlg.showModal() : dlg.setAttribute('open', '');
@@ -993,7 +1003,7 @@ function renderMore(R, el) {
     <h3 class="section-title">Settings</h3>
     <div class="card" id="setCard">
       <p><b>Google key:</b> ${gKey ? 'saved on this device' : 'not added yet'}</p>
-      ${gKey ? '<button class="btn secondary" id="setTest">Test my key</button><p id="setTestOut" class="small" role="status" aria-live="polite"></p><button class="btn secondary" id="setForget">Remove my key</button>' : '<div id="setKey"></div>'}
+      ${gKey ? '<button class="btn secondary" id="setTest">Test my key</button><p id="setTestOut" class="small" role="status" aria-live="polite"></p><button class="btn secondary" id="setTestImg">Test picture-making (costs a few cents)</button><p id="setTestImgOut" class="small" role="status" aria-live="polite"></p><button class="btn secondary" id="setForget">Remove my key</button>' : '<div id="setKey"></div>'}
       <details class="muted small"><summary>Model names</summary><label class="field-label" for="setText">Reads photos (text model)</label><input id="setText" type="text" value="${gTextModel}" style="width:100%"><label class="field-label" for="setImg">Makes pictures (image model)</label><input id="setImg" type="text" value="${gModel}" style="width:100%"></details>
       <label class="check-row"><input type="checkbox" id="setSelfie" ${store.get('ss.selfie') === '1' ? 'checked' : ''} ${S.photo ? '' : 'disabled'}> <span>Remember my selfie on this device, so I do not need to scan again${S.photo ? '' : ' (scan a selfie first)'}.</span></label>
       <button class="btn secondary" id="setEdit">Edit my details</button>
@@ -1002,6 +1012,7 @@ function renderMore(R, el) {
     </div><p class="muted small" style="text-align:center">App version ${VERSION}</p>${DISCLAIMER}`;
   el.querySelectorAll('.menu-item').forEach((b) => { b.onclick = () => setTab(b.dataset.go); });
   if (gKey) $('setTest').onclick = async () => { const out = $('setTestOut'); out.textContent = 'Testing…'; try { const j = await gemini('text', { contents: [{ parts: [{ text: 'Reply with the single word OK.' }] }] }); const t = (((j.candidates || [])[0] || {}).content || {}).parts; out.textContent = t && t.length ? `Your key works ✓ (reading model: ${gTextModel}). Picture-making uses ${gModel} and may need billing turned on.` : 'Google answered but with no text. Try again.'; out.style.color = 'var(--good)'; } catch (e) { out.textContent = e.message; out.style.color = 'var(--bad)'; } };
+  if (gKey) $('setTestImg').onclick = async () => { const out = $('setTestImgOut'); out.style.color = ''; out.textContent = 'Asking Google to make one small test picture…'; try { const r = L.parseGeminiImage(await gemini('image', { contents: [{ parts: [{ text: 'A simple, realistic photo of a red apple on a white table.' }] }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'] } })); if (r.error) throw new Error(r.error); out.innerHTML = `Picture-making works ✓ <img src="data:${r.mime};base64,${r.data}" alt="test picture" style="width:90px;border-radius:10px;vertical-align:middle">`; out.style.color = 'var(--good)'; } catch (e) { out.textContent = e.message; out.style.color = 'var(--bad)'; } };
   if (gKey) $('setForget').onclick = () => { gKey = ''; store.del('ss.gkey'); store.del('ss.gconsent'); renderMore(R, el); }; else { $('setKey').innerHTML = keyBoxHtml('Needed for reading your wardrobe photos and for realistic pictures.'); bindKeyBox($('setKey'), () => renderMore(R, el)); }
   const nm = (id, key, set) => { $(id).onchange = (e) => { const v = e.target.value.trim(); if (/^[a-z0-9._-]+$/i.test(v)) { set(v); store.set(key, v); } else e.target.value = key === 'ss.gtext' ? gTextModel : gModel; }; };
   nm('setText', 'ss.gtext', (v) => { gTextModel = v; }); nm('setImg', 'ss.gmodel', (v) => { gModel = v; });

@@ -197,3 +197,6 @@ details summary { cursor: pointer; margin-top: 6px; }
 .back-more { text-align: left; padding-left: 0; }
 
 .err-banner { position: sticky; top: 0; z-index: 20; background: #b3402f; color: #fff; padding: 10px 14px; font-size: .9rem; border-radius: 0 0 12px 12px; }
+
+.howto ul { margin: 8px 0 0; padding-left: 18px; } .howto summary, .drawings summary { cursor: pointer; }
+.drawings { margin-top: 18px; }
