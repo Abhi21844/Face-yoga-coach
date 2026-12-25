@@ -84,14 +84,16 @@
       </div>
 
       <div class="step" id="step2" hidden>
-        <h2>Face scan</h2>
-        <p class="muted">Face the light, remove glasses, pull hair off your forehead, and keep a neutral expression.</p>
+        <h2>Take one selfie</h2>
+        <p class="muted">That's all Alex needs. From this one photo Alex works out your face shape, skin tone, colouring and eye shape. Face the light, remove glasses, and keep a neutral expression.</p>
+        <div id="scanWho"><label class="field-label">I want advice for</label><div class="chips" id="cWho"></div></div>
 
         <div id="scanStart">
           <button id="btnCamera" class="btn big primary">Use my camera</button>
           <button id="btnUpload" class="btn secondary">Upload a photo</button>
           <input id="fileFace" type="file" accept="image/*" hidden>
           <button id="btnDemo" class="btn secondary" hidden>Use demo face</button>
+          <button id="btnHomeBack" class="btn link" hidden>← Back</button>
           <button id="btnKeepSaved" class="btn secondary" hidden>Keep my saved details</button>
           <button id="btnSkipScan" class="btn link">Skip, I'll enter it manually</button>
         </div>

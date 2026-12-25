@@ -434,3 +434,19 @@ test('Google image request/response handling', () => {
   for (const [st, re] of [[401, /rejected/], [403, /rejected/], [404, /model/], [429, /limit/], [503, /busy/], [400, /process/]]) assert.match(L.geminiErrorMessage(st, ''), re);
   assert.match(L.geminiErrorMessage(400, 'API key not valid'), /did not accept that key/);
 });
+
+test('personality is only claimed when the person told us something', () => {
+  assert.equal(L.scoreQuiz([null, null, null, null], undefined).known, false);
+  assert.equal(L.scoreQuiz([null, null, null, null], null).known, false);
+  assert.equal(L.scoreQuiz([2, null, null, null], undefined).known, true);
+  assert.equal(L.scoreQuiz([null, null, null, null], 'smart').known, true);
+  const p = consultProfile({ quiz: { answers: [null, null, null, null], setting: null } }), R = L.deriveResults(p);
+  assert.equal(R.personality.known, false);
+  const V = L.verdict(R, p);
+  assert.doesNotMatch(V.headline, /spirit/); assert.match(V.headline, /colouring\.$/);
+  assert.equal(R.outfits.find((o) => o.occasion === 'Everyday').title, 'Everyday look');
+  const text = L.stylistScript(R, p).flatMap((x) => x.lines).join(' ');
+  assert.doesNotMatch(text, /Your style is/);
+  const known = consultProfile({ quiz: { answers: [0, 0, 0, 0], setting: 'smart' } });
+  assert.match(L.verdict(L.deriveResults(known), known).headline, /spirit/);
+});

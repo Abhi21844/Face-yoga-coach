@@ -167,3 +167,7 @@ details summary { cursor: pointer; margin-top: 6px; }
 .spinner { width: 34px; height: 34px; margin: 18px auto; border: 3px solid var(--line); border-top-color: var(--gold); border-radius: 50%; animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+.quick .progress, .quick .nav-row { display: none; }
+#personalise summary { cursor: pointer; }
+#scanWho { margin-bottom: 18px; }

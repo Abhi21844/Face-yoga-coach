@@ -278,7 +278,8 @@ export function scoreQuiz(answers, setting) {
   const nudge = { formal: 'classic', smart: 'minimal', casual: 'creative', home: 'relaxed', active: 'rugged' }[setting];
   if (nudge) score[nudge] += 1;
   const ranked = Object.entries(score).sort((a, b) => b[1] - a[1]);
-  return { primary: ranked[0][0], secondary: ranked[1][1] > 0 ? ranked[1][0] : null, score };
+  const known = answers.some((a) => a != null) || !!setting;
+  return { primary: ranked[0][0], secondary: known && ranked[1][1] > 0 ? ranked[1][0] : null, score, known };
 }
 
 /* ---------- Outfits & accessories ---------- */
@@ -382,10 +383,10 @@ export function deriveResults(p) {
     season: { name: seasonInfo.season, ...SEASONS[seasonInfo.season], info: seasonInfo, hairColor: HAIR_COLOR_BY_FAMILY[SEASONS[seasonInfo.season].family] },
     hair, textureNote: HAIR_TEXTURE[p.texture || 'straight'].note, densityNote: HAIR_DENSITY[p.density || 'full'].note,
     beard,
-    personality: { primary: ARCHETYPES[q.primary], primaryKey: q.primary, secondary: q.secondary ? ARCHETYPES[q.secondary] : null, secondaryKey: q.secondary },
+    personality: { known: q.known, primary: ARCHETYPES[q.primary], primaryKey: q.primary, secondary: q.secondary ? ARCHETYPES[q.secondary] : null, secondaryKey: q.secondary },
     body: body && { ...body, build: BUILD[p.build || 'average'], height: hClass && HEIGHT_NOTES[hClass], proportion: p.proportion && PROPORTION_NOTES[p.proportion.key] },
     bodyFallback: !body ? { build: BUILD[p.build || 'average'], height: hClass && HEIGHT_NOTES[hClass], proportion: p.proportion && PROPORTION_NOTES[p.proportion.key] } : null,
-    outfits: buildOutfits(prof, seasonInfo.season, q.primary),
+    outfits: buildOutfits(prof, seasonInfo.season, q.primary).map((o) => (q.known || o.occasion !== 'Everyday' ? o : { ...o, title: 'Everyday look' })),
     accessories: buildAccessories(prof, seasonInfo.season, q.primary, shape),
   };
 }
@@ -530,7 +531,7 @@ export function stylistScript(R, p) {
   }
 
   const e = R.outfits[0], piece = (slot) => e.pieces.find((x) => x.slot === slot);
-  add('outfit', 'Your look', [`Your style is ${R.personality.primary.name.replace('The ', '').toLowerCase()}: ${R.personality.primary.tagline.toLowerCase()}`,
+  add('outfit', 'Your look', [...(R.personality.known ? [`Your style is ${R.personality.primary.name.replace('The ', '').toLowerCase()}: ${R.personality.primary.tagline.toLowerCase()}`] : []),
     `For everyday, try ${low(piece('Top').item).replace(/^oxford/, 'Oxford')} in ${piece('Top').color.n.toLowerCase()}, with ${low(piece('Bottom').item)} in ${piece('Bottom').color.n.toLowerCase()}.`,
     `Frames to try: ${list(R.accessories.glasses.styles.map((g) => g.name.toLowerCase()))}.`, R.accessories.watch + '.']);
   add('close', 'The best version of you', ['That is the best version of you in a nutshell.', `Ask me what you would like to try, like ${p.presentation === 'women' ? 'shorter or longer hair' : 'a long beard or different hair'}, and I will tell you how it would work on your face.`]);
@@ -583,7 +584,7 @@ export function verdict(R, p) {
   const occasionLine = { everyday: 'For everyday life, simple pieces in your palette colours will do most of the work.', work: 'For work, polish matters most: a sharp cut, clean grooming and well-fitted tailoring in your deeper colours.', events: 'For events, lean on your deepest colours and one standout piece, with grooming at its best.', dating: 'For dates and nights out, confidence and fit beat trends: your best colour near your face, and one detail that is yours.', refresh: 'For a full image refresh, start with hair and colour, then fit, then accessories.' }[c.occasion] || '';
   const best = `${h ? low(h.do[0][0]) : 'a clean, confident look'}${R.beard && R.beard.show ? `, ${low(R.beard.do[0][0])}` : ''}, ${R.season.best[0].n.toLowerCase()} next to your face and ${R.accessories.metals[0].toLowerCase()} accents`;
   return {
-    headline: `${cap(an(R.face.name.toLowerCase()))} face, ${R.season.name} colouring, and a ${R.personality.primary.name.replace('The ', '').toLowerCase()} spirit.`,
+    headline: R.personality.known ? `${cap(an(R.face.name.toLowerCase()))} face, ${R.season.name} colouring, and a ${R.personality.primary.name.replace('The ', '').toLowerCase()} spirit.` : `${cap(an(R.face.name.toLowerCase()))} face with ${R.season.name} colouring.`,
     strengths: strengths.slice(0, 3), priorities: order.slice(0, 3).map((k) => pri[k]),
     best, occasionLine, occasionLabel: occ ? occ[1] : '',
     budgetAdvice: BUDGET_ADVICE[c.budget] || '',

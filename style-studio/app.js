@@ -41,7 +41,7 @@ const save = () => { if (!KIOSK) store.set(KEY, JSON.stringify(P)); };
 
 // Session-only state (photo stays in memory)
 const tryState = { style: null, frame: null, custom: null };
-const S = { autoplay: false, step: 1, photo: null, lm: null, manual: false, detected: null, warning: '', tab: 'look', R: null };
+const S = { quick: false, autoplay: false, step: 1, photo: null, lm: null, manual: false, detected: null, warning: '', tab: 'look', R: null };
 
 /* ---------- Helpers ---------- */
 function chipGroup(el, options, value, onPick) {
@@ -109,7 +109,7 @@ function showScreen(name) {
   $('btnRestart').hidden = name === 'welcome';
   window.scrollTo(0, 0);
 }
-$('btnStart').onclick = () => { S.step = 1; showScreen('wizard'); renderStep(); };
+$('btnStart').onclick = () => { S.quick = true; S.step = 2; showScreen('wizard'); renderStep(); };
 $('btnContinue').onclick = () => showResults('stylist');
 $('btnRestart').onclick = () => {
   if (!confirm('Start over? This clears your saved style profile from this device.')) return;
@@ -130,6 +130,7 @@ if (KIOSK) {
 /* ---------- Wizard ---------- */
 const STEPS = 5;
 function renderStep() {
+  $('wizard').classList.toggle('quick', S.quick && S.step === 2);
   for (let i = 1; i <= STEPS; i++) $('step' + i).hidden = i !== S.step;
   $('stepLabel').textContent = `Step ${S.step} of ${STEPS}`;
   $('barFill').style.width = `${(S.step / STEPS) * 100}%`;
@@ -182,6 +183,8 @@ function showScanPane(name) {
 function scanError(msg) { const e = $('scanError'); e.textContent = msg || ''; e.hidden = !msg; }
 function renderStep2() {
   scanError('');
+  chipGroup($('cWho'), [['men', "Men's style"], ['women', "Women's style"], ['mix', 'A mix of both']], P.presentation, (v) => { P.presentation = v; save(); });
+  $('btnHomeBack').hidden = !S.quick;
   $('btnDemo').hidden = !DEMO;
   showScanPane(S.lm ? 'done' : 'start');
   if (S.lm) drawPreview();
@@ -193,9 +196,10 @@ $('fileFace').onchange = async (e) => {
   if (!f) return;
   try { await analysePhoto(await fileToCanvas(f)); } catch (err) { scanFailed(err); }
 };
+$('btnHomeBack').onclick = () => { stopCamera(); S.quick = false; showScreen('welcome'); };
 $('btnKeepSaved').onclick = () => { S.manual = true; S.step = 3; renderStep(); };
 $('btnSkipScan').onclick = () => {
-  S.manual = true; S.lm = null; S.photo = null; S.detected = null; P.obs = null;
+  S.quick = false; S.manual = true; S.lm = null; S.photo = null; S.detected = null; P.obs = null;
   P.face = { shape: 'oval', jawStrength: 'medium' };
   P.colors = { skinHex: '#e3b48f', skinLab: L.hexToLab('#e3b48f'), undertone: 'neutral', hair: 'brown', eye: 'brown', depthOverride: null }; save();
   S.step = 3; renderStep();
@@ -267,7 +271,8 @@ function finishAnalysis(canvas, lm) {
     hair: hairOk ? L.suggestHair(col.hairRgb) : 'brown', eye: col.eyeRgb ? L.suggestEye(col.eyeRgb) : 'brown', depthOverride: null,
   };
   save(); S.step = 2; showScanPane('done'); drawPreview(); updateNext();
-  $('scanSummary').textContent = `Found a ${FACE_SHAPES[shape].name.toLowerCase()} face. Next you can check the details we picked up.`;
+  $('scanSummary').textContent = `Found ${FACE_SHAPES[shape].name.toLowerCase()} face. Next you can check the details we picked up.`;
+  if (S.quick) { S.quick = false; P.done = true; save(); S.autoplay = true; showResults('stylist'); }
 }
 function drawPreview() {
   const c = $('previewCanvas'); c.width = 480; c.height = 600;
@@ -475,8 +480,10 @@ function renderStylist(R, el) {
     <div class="chips" id="whatIf">${whatKinds.map((k) => `<button class="chip" data-k="${k}">${WHATIF[k].label}</button>`).join('')}</div>
     <div class="bubble" id="whatAns" hidden></div>
     <div class="note">Want to <b>see</b> it on your own face? Open the <b>See me</b> tab for realistic previews.</div>
+    <div class="card" id="personalise"></div>
     ${P.obs ? '<p class="muted small">Eye, skin and symmetry comments come from your photo and are cosmetic observations, not medical advice. Lighting and phone beauty filters can change them, so retake in daylight if something looks off.</p>' : ''}${DISCLAIMER}`;
   if (S.photo) drawCrop($('vThumb').getContext('2d'), 184, 232, S.photo, S.lm, 1.9);
+  renderPersonalise($('personalise'));
   if (!synth) return;
   const sel = $('voiceSel');
   const fill = () => { const vs = enVoices(); const cur = pickVoice(); sel.innerHTML = vs.map((v) => `<option value="${v.name}" ${cur && v.name === cur.name ? 'selected' : ''}>${v.name}</option>`).join('') || '<option>Default voice</option>'; };
@@ -507,7 +514,7 @@ function renderLook(R, el) {
   el.innerHTML = `
     <h2>Your style profile</h2>
     <div class="card look-hero">${S.photo ? '<canvas id="lookThumb" width="184" height="232"></canvas>' : ''}
-      <div><p class="eyebrow">Signature style</p><span class="big-tag">${R.personality.primary.name}</span><p class="muted">${R.personality.primary.tagline}${R.personality.secondary ? ` With a touch of ${R.personality.secondary.name.toLowerCase()}.` : ''}</p></div></div>
+      ${R.personality.known ? `<div><p class="eyebrow">Signature style</p><span class="big-tag">${R.personality.primary.name}</span><p class="muted">${R.personality.primary.tagline}${R.personality.secondary ? ` With a touch of ${R.personality.secondary.name.toLowerCase()}.` : ''}</p></div>` : `<div><p class="eyebrow">Signature style</p><span class="big-tag">Not set yet</span><p class="muted">A photo cannot tell your personality. Answer 4 quick taps on the Stylist tab and Alex will add it.</p></div>`}</div>
     <div class="card"><h3>In one line</h3><p>${summary}</p></div>
     <div class="card"><dl class="kv">
       <dt>Face shape</dt><dd>${R.face.name} · ${R.face.jawStrength} jaw</dd>
@@ -525,9 +532,9 @@ function renderLook(R, el) {
     <button class="btn secondary" id="btnClear">Finish and clear my data</button>
     ${DISCLAIMER}`;
   if (S.photo) { const c = $('lookThumb'); drawCrop(c.getContext('2d'), 184, 232, S.photo, S.lm, 1.9); }
-  $('btnEdit').onclick = () => { S.step = 1; showScreen('wizard'); renderStep(); };
+  $('btnEdit').onclick = () => { S.quick = false; S.step = 1; showScreen('wizard'); renderStep(); };
   $('btnClear').onclick = () => { if (confirm('Clear your results and photo from this device?')) resetAll(); };
-  $('btnRescan').onclick = () => { S.step = 2; S.lm = null; S.photo = null; S.manual = false; showScreen('wizard'); renderStep(); };
+  $('btnRescan').onclick = () => { S.quick = true; S.step = 2; S.lm = null; S.photo = null; S.manual = false; showScreen('wizard'); renderStep(); };
 }
 
 function renderHair(R, el) {
@@ -567,7 +574,7 @@ function renderOutfits(R, el) {
   const bodyHtml = bo
     ? `<h3 class="section-title">Fit &amp; your body</h3><div class="card"><p class="eyebrow">${bo.name}</p><p class="muted">${bo.blurb}</p>${rec([['Go for', bo.do.join('. ')], ['Skip', bo.avoid.join('. ')]])}<p>${bo.build}</p>${bo.height ? `<p>${bo.height}</p>` : ''}${bo.proportion ? `<p>${bo.proportion}</p>` : ''}</div>`
     : `<h3 class="section-title">Fit</h3><div class="card"><p>${fb.build}</p>${fb.height ? `<p>${fb.height}</p>` : ''}${fb.proportion ? `<p>${fb.proportion}</p>` : ''}<p class="muted small">Add your chest/bust, waist and hip measurements (Edit my details, step 5) for body-shape advice.</p></div>`;
-  el.innerHTML = `<h2>Outfits &amp; accessories</h2><p class="muted">${R.personality.primary.name} style in your ${R.season.name} colours. Fabrics to look for: ${R.personality.primary.fabrics.toLowerCase()}.</p>${out}
+  el.innerHTML = `<h2>Outfits &amp; accessories</h2><p class="muted">${R.personality.known ? `${R.personality.primary.name} style in your` : 'Outfits in your'} ${R.season.name} colours.${R.personality.known ? ` Fabrics to look for: ${R.personality.primary.fabrics.toLowerCase()}.` : ''}</p>${out}
     <h3 class="section-title">Accessories</h3><div class="card">${acc}</div>${bodyHtml}
     ${P.consult && P.consult.budget ? `<h3 class="section-title">Where to spend</h3><div class="card"><p>${L.verdict(R, P).budgetAdvice}</p></div>` : ''}${DISCLAIMER}`;
 }
@@ -577,7 +584,7 @@ const FRAME_COLORS = [['black', 'Black', '#16161a'], ['tortoise', 'Tortoise', '#
 function renderTryOn(R, el) {
   if (!S.photo || !S.lm) {
     el.innerHTML = `<h2>See yourself</h2><div class="card"><p>Try glasses and test colours against your own face. This needs a photo, and we never keep photos between visits.</p><button class="btn primary" id="btnAddPhoto">Scan my face</button></div>`;
-    $('btnAddPhoto').onclick = () => { S.step = 2; showScreen('wizard'); renderStep(); };
+    $('btnAddPhoto').onclick = () => { S.quick = true; S.step = 2; showScreen('wizard'); renderStep(); };
     return;
   }
   const recStyles = R.accessories.glasses.styles.map((s) => s.key);
@@ -745,4 +752,20 @@ function showPreviewResult(R) {
     <a class="btn secondary" download="style-preview.png" href="${r.after}">Save this picture</a>
     ${why.length ? `<div class="bubble"><div class="bub-head"><b>${L.STYLIST_NAME} says</b></div>${why.map((l) => `<p>${l}</p>`).join('')}</div>` : ''}
     <p class="muted small">AI previews are an approximation. Real results depend on your hair and your barber or stylist.</p>`;
+}
+
+/* ---------- Optional: make Alex's advice more personal, without a wizard ---------- */
+function renderPersonalise(box) {
+  box.innerHTML = `<details ${S.R && S.R.personality.known ? '' : 'open'}><summary><b>Make Alex's advice more personal</b> <span class="muted small">(optional, a few taps)</span></summary>
+    <p class="muted small">Alex cannot read personality from a photo, so tell Alex a little. Everything here is optional.</p>
+    <label class="field-label">What are you styling for?</label><div class="chips" id="pOcc"></div>
+    <label class="field-label">Which sounds most like you?</label><div id="pQuiz"></div>
+    <label class="field-label">Hair texture</label><div class="chips" id="pTex"></div>
+    <button class="btn gold" id="pApply" style="margin-top:14px">Update Alex's advice</button></details>`;
+  chipGroup($('pOcc'), OCCASIONS, P.consult.occasion, (v) => { P.consult.occasion = v; save(); });
+  const qb = $('pQuiz');
+  QUIZ.forEach((q, qi) => { const d = document.createElement('div'); d.className = 'quiz-q'; d.innerHTML = `<p>${q.q}</p><div class="chips" id="pq${qi}"></div>`; qb.append(d);
+    chipGroup(d.querySelector('.chips'), q.o.map(([label], i) => [i, label]), P.quiz.answers[qi], (v) => { P.quiz.answers[qi] = v; save(); }); });
+  chipGroup($('pTex'), Object.entries(HAIR_TEXTURE).map(([k, v]) => [k, v.name]), P.texture, (v) => { P.texture = v; save(); });
+  $('pApply').onclick = () => { S.autoplay = false; showResults('stylist'); };
 }
