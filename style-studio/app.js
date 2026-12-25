@@ -1,4 +1,5 @@
 import * as L from './logic.js';
+import * as W from './wardrobe.js';
 import { WHATIF, OCCASIONS, GOALS, AVOIDS, BUDGETS } from './data.js';
 import { HAIR_TEXTURE, HAIR_DENSITY, BEARD_GROWTH, BUILD, FACE_SHAPES, HAIR_COLORS, EYE_COLORS, QUIZ, SETTINGS, SEASONS, GLASSES_STYLES } from './data.js';
 
@@ -41,7 +42,7 @@ const save = () => { if (!KIOSK) store.set(KEY, JSON.stringify(P)); };
 
 // Session-only state (photo stays in memory)
 const tryState = { style: null, frame: null, custom: null };
-const S = { autoplay: false, step: 1, photo: null, lm: null, manual: false, detected: null, warning: '', tab: 'look', R: null };
+const S = { quick: false, autoplay: false, step: 1, photo: null, lm: null, manual: false, detected: null, warning: '', tab: 'look', R: null };
 
 /* ---------- Helpers ---------- */
 function chipGroup(el, options, value, onPick) {
@@ -109,8 +110,8 @@ function showScreen(name) {
   $('btnRestart').hidden = name === 'welcome';
   window.scrollTo(0, 0);
 }
-$('btnStart').onclick = () => { S.step = 1; showScreen('wizard'); renderStep(); };
-$('btnContinue').onclick = () => showResults('stylist');
+$('btnStart').onclick = () => { S.quick = true; S.step = 2; showScreen('wizard'); renderStep(); };
+$('btnContinue').onclick = () => showResults('today');
 $('btnRestart').onclick = () => {
   if (!confirm('Start over? This clears your saved style profile from this device.')) return;
   resetAll();
@@ -130,6 +131,7 @@ if (KIOSK) {
 /* ---------- Wizard ---------- */
 const STEPS = 5;
 function renderStep() {
+  $('wizard').classList.toggle('quick', S.quick && S.step === 2);
   for (let i = 1; i <= STEPS; i++) $('step' + i).hidden = i !== S.step;
   $('stepLabel').textContent = `Step ${S.step} of ${STEPS}`;
   $('barFill').style.width = `${(S.step / STEPS) * 100}%`;
@@ -182,6 +184,8 @@ function showScanPane(name) {
 function scanError(msg) { const e = $('scanError'); e.textContent = msg || ''; e.hidden = !msg; }
 function renderStep2() {
   scanError('');
+  chipGroup($('cWho'), [['men', "Men's style"], ['women', "Women's style"], ['mix', 'A mix of both']], P.presentation, (v) => { P.presentation = v; save(); });
+  $('btnHomeBack').hidden = !S.quick;
   $('btnDemo').hidden = !DEMO;
   showScanPane(S.lm ? 'done' : 'start');
   if (S.lm) drawPreview();
@@ -193,9 +197,10 @@ $('fileFace').onchange = async (e) => {
   if (!f) return;
   try { await analysePhoto(await fileToCanvas(f)); } catch (err) { scanFailed(err); }
 };
+$('btnHomeBack').onclick = () => { stopCamera(); S.quick = false; showScreen('welcome'); };
 $('btnKeepSaved').onclick = () => { S.manual = true; S.step = 3; renderStep(); };
 $('btnSkipScan').onclick = () => {
-  S.manual = true; S.lm = null; S.photo = null; S.detected = null; P.obs = null;
+  S.quick = false; S.manual = true; S.lm = null; S.photo = null; S.detected = null; P.obs = null;
   P.face = { shape: 'oval', jawStrength: 'medium' };
   P.colors = { skinHex: '#e3b48f', skinLab: L.hexToLab('#e3b48f'), undertone: 'neutral', hair: 'brown', eye: 'brown', depthOverride: null }; save();
   S.step = 3; renderStep();
@@ -267,7 +272,8 @@ function finishAnalysis(canvas, lm) {
     hair: hairOk ? L.suggestHair(col.hairRgb) : 'brown', eye: col.eyeRgb ? L.suggestEye(col.eyeRgb) : 'brown', depthOverride: null,
   };
   save(); S.step = 2; showScanPane('done'); drawPreview(); updateNext();
-  $('scanSummary').textContent = `Found a ${FACE_SHAPES[shape].name.toLowerCase()} face. Next you can check the details we picked up.`;
+  $('scanSummary').textContent = `Found ${FACE_SHAPES[shape].name.toLowerCase()} face. Next you can check the details we picked up.`;
+  if (S.quick) { S.quick = false; P.done = true; save(); S.autoplay = true; showResults('stylist'); }
 }
 function drawPreview() {
   const c = $('previewCanvas'); c.width = 480; c.height = 600;
@@ -421,12 +427,16 @@ function showResults(tab) {
   showScreen('results'); setTab(tab || S.tab);
 }
 document.querySelectorAll('#tabbar button').forEach((b) => { b.onclick = () => { setTab(b.dataset.tab); window.scrollTo(0, 0); }; });
+const SUBTABS = { look: 'more', hair: 'more', colors: 'more', outfits: 'more' };
 function setTab(t) {
   S.tab = t;
-  document.querySelectorAll('#tabbar button').forEach((b) => { b.classList.toggle('on', b.dataset.tab === t); if (b.dataset.tab === t) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  const hi = SUBTABS[t] || t;
+  document.querySelectorAll('#tabbar button').forEach((b) => { b.classList.toggle('on', b.dataset.tab === hi); if (b.dataset.tab === hi) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   if (t !== 'stylist') stopSpeech();
-  for (const id of ['stylist', 'look', 'hair', 'colors', 'outfits', 'tryon']) $('tab-' + id).hidden = id !== t;
-  ({ stylist: renderStylist, look: renderLook, hair: renderHair, colors: renderColors, outfits: renderOutfits, tryon: renderTryOn })[t](S.R, $('tab-' + t));
+  for (const id of ['today', 'wardrobe', 'stylist', 'tryon', 'more', 'look', 'hair', 'colors', 'outfits']) $('tab-' + id).hidden = id !== t;
+  const el = $('tab-' + t);
+  ({ today: renderToday, wardrobe: renderWardrobe, stylist: renderStylist, tryon: renderTryOn, more: renderMore, look: renderLook, hair: renderHair, colors: renderColors, outfits: renderOutfits })[t](S.R, el);
+  if (SUBTABS[t]) { el.insertAdjacentHTML('afterbegin', '<button class="btn link back-more" id="backMore">← Back to More</button>'); $('backMore').onclick = () => setTab('more'); }
 }
 const rec = (list) => list.map(([n, why]) => `<div class="rec"><b>${n}</b><span>${why}</span></div>`).join('');
 const DISCLAIMER = '<p class="disclaimer">These are style guidelines, not rules. Wear what makes you feel confident.</p>';
@@ -475,8 +485,10 @@ function renderStylist(R, el) {
     <div class="chips" id="whatIf">${whatKinds.map((k) => `<button class="chip" data-k="${k}">${WHATIF[k].label}</button>`).join('')}</div>
     <div class="bubble" id="whatAns" hidden></div>
     <div class="note">Want to <b>see</b> it on your own face? Open the <b>See me</b> tab for realistic previews.</div>
+    <div class="card" id="personalise"></div>
     ${P.obs ? '<p class="muted small">Eye, skin and symmetry comments come from your photo and are cosmetic observations, not medical advice. Lighting and phone beauty filters can change them, so retake in daylight if something looks off.</p>' : ''}${DISCLAIMER}`;
   if (S.photo) drawCrop($('vThumb').getContext('2d'), 184, 232, S.photo, S.lm, 1.9);
+  renderPersonalise($('personalise'));
   if (!synth) return;
   const sel = $('voiceSel');
   const fill = () => { const vs = enVoices(); const cur = pickVoice(); sel.innerHTML = vs.map((v) => `<option value="${v.name}" ${cur && v.name === cur.name ? 'selected' : ''}>${v.name}</option>`).join('') || '<option>Default voice</option>'; };
@@ -507,7 +519,7 @@ function renderLook(R, el) {
   el.innerHTML = `
     <h2>Your style profile</h2>
     <div class="card look-hero">${S.photo ? '<canvas id="lookThumb" width="184" height="232"></canvas>' : ''}
-      <div><p class="eyebrow">Signature style</p><span class="big-tag">${R.personality.primary.name}</span><p class="muted">${R.personality.primary.tagline}${R.personality.secondary ? ` With a touch of ${R.personality.secondary.name.toLowerCase()}.` : ''}</p></div></div>
+      ${R.personality.known ? `<div><p class="eyebrow">Signature style</p><span class="big-tag">${R.personality.primary.name}</span><p class="muted">${R.personality.primary.tagline}${R.personality.secondary ? ` With a touch of ${R.personality.secondary.name.toLowerCase()}.` : ''}</p></div>` : `<div><p class="eyebrow">Signature style</p><span class="big-tag">Not set yet</span><p class="muted">A photo cannot tell your personality. Answer 4 quick taps on the Stylist tab and Alex will add it.</p></div>`}</div>
     <div class="card"><h3>In one line</h3><p>${summary}</p></div>
     <div class="card"><dl class="kv">
       <dt>Face shape</dt><dd>${R.face.name} · ${R.face.jawStrength} jaw</dd>
@@ -525,9 +537,9 @@ function renderLook(R, el) {
     <button class="btn secondary" id="btnClear">Finish and clear my data</button>
     ${DISCLAIMER}`;
   if (S.photo) { const c = $('lookThumb'); drawCrop(c.getContext('2d'), 184, 232, S.photo, S.lm, 1.9); }
-  $('btnEdit').onclick = () => { S.step = 1; showScreen('wizard'); renderStep(); };
+  $('btnEdit').onclick = () => { S.quick = false; S.step = 1; showScreen('wizard'); renderStep(); };
   $('btnClear').onclick = () => { if (confirm('Clear your results and photo from this device?')) resetAll(); };
-  $('btnRescan').onclick = () => { S.step = 2; S.lm = null; S.photo = null; S.manual = false; showScreen('wizard'); renderStep(); };
+  $('btnRescan').onclick = () => { S.quick = true; S.step = 2; S.lm = null; S.photo = null; S.manual = false; showScreen('wizard'); renderStep(); };
 }
 
 function renderHair(R, el) {
@@ -567,7 +579,7 @@ function renderOutfits(R, el) {
   const bodyHtml = bo
     ? `<h3 class="section-title">Fit &amp; your body</h3><div class="card"><p class="eyebrow">${bo.name}</p><p class="muted">${bo.blurb}</p>${rec([['Go for', bo.do.join('. ')], ['Skip', bo.avoid.join('. ')]])}<p>${bo.build}</p>${bo.height ? `<p>${bo.height}</p>` : ''}${bo.proportion ? `<p>${bo.proportion}</p>` : ''}</div>`
     : `<h3 class="section-title">Fit</h3><div class="card"><p>${fb.build}</p>${fb.height ? `<p>${fb.height}</p>` : ''}${fb.proportion ? `<p>${fb.proportion}</p>` : ''}<p class="muted small">Add your chest/bust, waist and hip measurements (Edit my details, step 5) for body-shape advice.</p></div>`;
-  el.innerHTML = `<h2>Outfits &amp; accessories</h2><p class="muted">${R.personality.primary.name} style in your ${R.season.name} colours. Fabrics to look for: ${R.personality.primary.fabrics.toLowerCase()}.</p>${out}
+  el.innerHTML = `<h2>Outfits &amp; accessories</h2><p class="muted">${R.personality.known ? `${R.personality.primary.name} style in your` : 'Outfits in your'} ${R.season.name} colours.${R.personality.known ? ` Fabrics to look for: ${R.personality.primary.fabrics.toLowerCase()}.` : ''}</p>${out}
     <h3 class="section-title">Accessories</h3><div class="card">${acc}</div>${bodyHtml}
     ${P.consult && P.consult.budget ? `<h3 class="section-title">Where to spend</h3><div class="card"><p>${L.verdict(R, P).budgetAdvice}</p></div>` : ''}${DISCLAIMER}`;
 }
@@ -577,7 +589,7 @@ const FRAME_COLORS = [['black', 'Black', '#16161a'], ['tortoise', 'Tortoise', '#
 function renderTryOn(R, el) {
   if (!S.photo || !S.lm) {
     el.innerHTML = `<h2>See yourself</h2><div class="card"><p>Try glasses and test colours against your own face. This needs a photo, and we never keep photos between visits.</p><button class="btn primary" id="btnAddPhoto">Scan my face</button></div>`;
-    $('btnAddPhoto').onclick = () => { S.step = 2; showScreen('wizard'); renderStep(); };
+    $('btnAddPhoto').onclick = () => { S.quick = true; S.step = 2; showScreen('wizard'); renderStep(); };
     return;
   }
   const recStyles = R.accessories.glasses.styles.map((s) => s.key);
@@ -665,22 +677,15 @@ function drawDrape(R) {
 }
 
 /* ---------- Boot ---------- */
-showScreen('welcome');
-if (DEMO && new URLSearchParams(location.search).get('go') === 'results') {
-  // Test hook: jump straight to a populated results screen with a synthetic face
-  S.step = 2; showScreen('wizard'); renderStep(); $('btnDemo').click();
-  P.quiz.answers = [0, 2, 2, 1]; P.quiz.setting = 'smart'; P.body = { chest: 100, waist: 85, hips: 98 }; P.heightCm = 178; P.done = true;
-  showResults('look');
-}
-
 /* ---------- Realistic previews (Google image AI, using your own key) ---------- */
 let gKey = KIOSK ? '' : (store.get('ss.gkey') || '');
 let gModel = store.get('ss.gmodel') || 'gemini-2.5-flash-image';
+let gTextModel = store.get('ss.gtext') || 'gemini-2.5-flash';
 const pv = { kind: 'beardLong', busy: false, result: null };
-function photoBase64(max = 1024) {
-  const k = Math.min(1, max / Math.max(S.photo.width, S.photo.height));
-  const c = document.createElement('canvas'); c.width = Math.round(S.photo.width * k); c.height = Math.round(S.photo.height * k);
-  c.getContext('2d').drawImage(S.photo, 0, 0, c.width, c.height);
+function photoBase64(max = 1024, src = S.photo) {
+  const k = Math.min(1, max / Math.max(src.width, src.height));
+  const c = document.createElement('canvas'); c.width = Math.round(src.width * k); c.height = Math.round(src.height * k);
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.9);
 }
 function renderPreview(box, R) {
@@ -720,14 +725,9 @@ async function generatePreview(R) {
   if (kind === 'custom' && !custom.trim()) { $('pvStatus').textContent = 'Describe your idea first.'; return; }
   const prompt = L.previewPrompt(kind, R, P, custom);
   pv.busy = true; $('pvGo').disabled = true; $('pvStatus').textContent = 'Alex is working on it… this takes 10 to 30 seconds.'; $('pvResult').innerHTML = '<div class="spinner" aria-hidden="true"></div>';
-  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 90000);
   try {
     const before = photoBase64(1024);
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(gModel)}:generateContent`, {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': gKey }, body: JSON.stringify(L.geminiRequest(prompt, before.split(',')[1])), signal: ctl.signal,
-    });
-    const j = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(L.geminiErrorMessage(res.status, j && j.error && j.error.message));
+    const j = await gemini('image', L.geminiRequest(prompt, before.split(',')[1]));
     const out = L.parseGeminiImage(j);
     if (out.error) throw new Error(out.error);
     pv.result = { kind, before, after: `data:${out.mime};base64,${out.data}` };
@@ -735,8 +735,8 @@ async function generatePreview(R) {
     showPreviewResult(R);
   } catch (e) {
     $('pvResult').innerHTML = ''; pv.result = null;
-    $('pvStatus').textContent = e.name === 'AbortError' ? 'That took too long. Please try again.' : /Failed to fetch|NetworkError|Load failed/i.test(e.message) ? 'Could not reach Google. Check your internet connection and try again.' : e.message;
-  } finally { clearTimeout(timer); pv.busy = false; if ($('pvGo')) $('pvGo').disabled = store.get('ss.gconsent') !== '1'; }
+    $('pvStatus').textContent = e.message;
+  } finally { pv.busy = false; if ($('pvGo')) $('pvGo').disabled = store.get('ss.gconsent') !== '1'; }
 }
 function showPreviewResult(R) {
   const r = pv.result, box = $('pvResult'); if (!r || !box) return;
@@ -746,3 +746,265 @@ function showPreviewResult(R) {
     ${why.length ? `<div class="bubble"><div class="bub-head"><b>${L.STYLIST_NAME} says</b></div>${why.map((l) => `<p>${l}</p>`).join('')}</div>` : ''}
     <p class="muted small">AI previews are an approximation. Real results depend on your hair and your barber or stylist.</p>`;
 }
+
+/* ---------- Optional: make Alex's advice more personal, without a wizard ---------- */
+function renderPersonalise(box) {
+  box.innerHTML = `<details ${S.R && S.R.personality.known ? '' : 'open'}><summary><b>Make Alex's advice more personal</b> <span class="muted small">(optional, a few taps)</span></summary>
+    <p class="muted small">Alex cannot read personality from a photo, so tell Alex a little. Everything here is optional.</p>
+    <label class="field-label">What are you styling for?</label><div class="chips" id="pOcc"></div>
+    <label class="field-label">Which sounds most like you?</label><div id="pQuiz"></div>
+    <label class="field-label">Hair texture</label><div class="chips" id="pTex"></div>
+    <button class="btn gold" id="pApply" style="margin-top:14px">Update Alex's advice</button></details>`;
+  chipGroup($('pOcc'), OCCASIONS, P.consult.occasion, (v) => { P.consult.occasion = v; save(); });
+  const qb = $('pQuiz');
+  QUIZ.forEach((q, qi) => { const d = document.createElement('div'); d.className = 'quiz-q'; d.innerHTML = `<p>${q.q}</p><div class="chips" id="pq${qi}"></div>`; qb.append(d);
+    chipGroup(d.querySelector('.chips'), q.o.map(([label], i) => [i, label]), P.quiz.answers[qi], (v) => { P.quiz.answers[qi] = v; save(); }); });
+  chipGroup($('pTex'), Object.entries(HAIR_TEXTURE).map(([k, v]) => [k, v.name]), P.texture, (v) => { P.texture = v; save(); });
+  $('pApply').onclick = () => { S.autoplay = false; showResults('stylist'); };
+}
+
+/* ---------- Shared helpers: Google call, key box, local database ---------- */
+async function gemini(kind, body) {
+  if (!gKey) throw new Error('Add your Google key first.');
+  const model = kind === 'image' ? gModel : gTextModel;
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 120000);
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': gKey }, body: JSON.stringify(body), signal: ctl.signal,
+    });
+    const j = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(L.geminiErrorMessage(res.status, j && j.error && j.error.message));
+    return j;
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('That took too long. Please try again.');
+    if (/Failed to fetch|NetworkError|Load failed/i.test(e.message)) throw new Error('Could not reach Google. Check your internet connection and try again.');
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+function setKey(v) { gKey = v; if (!KIOSK) store.set('ss.gkey', v); }
+const keyBoxHtml = (why) => `<div class="note keybox"><b>Google key needed</b><p class="small" style="margin:6px 0">${why} It stays on this device. Create one at <b>aistudio.google.com/apikey</b>, paste it here and press Save.</p><div class="inline"><input class="kbInput" type="password" autocomplete="off" placeholder="Paste your Google AI key" aria-label="Google AI key" style="flex:1;width:auto"><button class="btn primary kbSave" style="width:auto;margin:0">Save</button></div></div>`;
+function bindKeyBox(root, done) { const b = root.querySelector('.kbSave'); if (b) b.onclick = () => { const v = root.querySelector('.kbInput').value.trim(); if (v.length >= 20) { setKey(v); done(); } else root.querySelector('.kbInput').focus(); }; }
+
+const memDb = new Map(); let dbPromise = null;
+const idbOpen = () => dbPromise || (dbPromise = new Promise((res, rej) => { try { const r = indexedDB.open('stylestudio', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }));
+const idb = {
+  async get(k) { if (KIOSK) return memDb.get(k); try { const db = await idbOpen(); return await new Promise((res, rej) => { const r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); } catch { return memDb.get(k); } },
+  async set(k, v) { memDb.set(k, v); if (KIOSK) return; try { const db = await idbOpen(); await new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); }); } catch { /* memory copy kept */ } },
+  async del(k) { memDb.delete(k); if (KIOSK) return; try { const db = await idbOpen(); await new Promise((res) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').delete(k); t.oncomplete = res; t.onerror = res; }); } catch { /* ignore */ } },
+};
+const dayKey = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+let wearMem = [];
+const wear = {
+  get() { if (KIOSK) return wearMem; try { return JSON.parse(store.get('ss.wear') || '[]'); } catch { return []; } },
+  add(ids) { const a = wear.get().filter((x) => x.date !== dayKey()); a.push({ date: dayKey(), ids }); const keep = a.slice(-14); if (KIOSK) wearMem = keep; else store.set('ss.wear', JSON.stringify(keep)); },
+};
+const WD = { items: [], loaded: false };
+async function loadWardrobe() { if (WD.loaded) return; const v = await idb.get('wardrobe'); WD.items = Array.isArray(v) ? v.filter((i) => i && i.id && i.thumb && W.CATS[i.cat]) : []; WD.loaded = true; }
+const saveWardrobe = () => idb.set('wardrobe', WD.items);
+const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `i${Date.now()}${Math.random().toString(16).slice(2)}`);
+const SLOT = { top: 'Top', bottom: 'Bottom', onepiece: 'Outfit', outer: 'Layer', shoes: 'Shoes', belt: 'Belt', accessory: 'Accessory' };
+
+/* Remember the selfie on this device (optional), so the face scan is only needed once */
+async function restoreSelfie() {
+  if (S.photo || store.get('ss.selfie') !== '1') return;
+  const v = await idb.get('selfie'); if (!v || !v.url) return;
+  const img = await new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = v.url; });
+  if (!img) return;
+  const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; c.getContext('2d').drawImage(img, 0, 0);
+  S.photo = c; S.lm = v.lm || null;
+}
+async function rememberSelfie(on) {
+  if (on && S.photo) { await idb.set('selfie', { url: photoBase64(1024), lm: S.lm }); store.set('ss.selfie', '1'); }
+  else { await idb.del('selfie'); store.del('ss.selfie'); }
+}
+
+/* ---------- Wardrobe tab ---------- */
+const STYLE_CHIPS = [['casual', 'Casual'], ['work', 'Work'], ['formal', 'Formal'], ['ethnic', 'Ethnic'], ['party', 'Party']];
+const CAT_CHIPS = Object.entries(W.CATS).map(([k, v]) => [k, v]);
+function cropThumb(canvas, box, max = 320) {
+  let sx = 0, sy = 0, sw = canvas.width, sh = canvas.height;
+  if (box) { const [y0, x0, y1, x1] = box, pad = 0.06; const bw = (x1 - x0) / 1000, bh = (y1 - y0) / 1000; sx = Math.max(0, (x0 / 1000 - bw * pad) * canvas.width); sy = Math.max(0, (y0 / 1000 - bh * pad) * canvas.height); sw = Math.min(canvas.width - sx, bw * (1 + 2 * pad) * canvas.width); sh = Math.min(canvas.height - sy, bh * (1 + 2 * pad) * canvas.height); }
+  const k = Math.min(1, max / Math.max(sw, sh)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(sw * k)); c.height = Math.max(1, Math.round(sh * k));
+  c.getContext('2d').drawImage(canvas, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return c;
+}
+function dominantHex(canvas, box) {
+  // Ignore the background: estimate it from the border, then average the pixels that differ from it.
+  const t = cropThumb(canvas, box, 120), w = t.width, h = t.height, d = t.getContext('2d').getImageData(0, 0, w, h).data;
+  const at = (x, y) => { const k = (y * w + x) * 4; return [d[k], d[k + 1], d[k + 2]]; };
+  const edge = []; for (let x = 0; x < w; x += 2) { edge.push(at(x, 0), at(x, h - 1)); } for (let y = 0; y < h; y += 2) { edge.push(at(0, y), at(w - 1, y)); }
+  const med = (k) => edge.map((p) => p[k]).sort((p, q) => p - q)[Math.floor(edge.length / 2)];
+  const bg = [med(0), med(1), med(2)], fg = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const p = at(x, y); if (Math.hypot(p[0] - bg[0], p[1] - bg[1], p[2] - bg[2]) > 45) fg.push(p); }
+  if (fg.length > w * h * 0.03) {
+    fg.sort((p, q) => (p[0] + p[1] + p[2]) - (q[0] + q[1] + q[2])); const cut = Math.floor(fg.length * 0.2), keep = fg.slice(cut, fg.length - cut || undefined);
+    const m = (k) => keep.reduce((s, p) => s + p[k], 0) / keep.length; return L.rgbToHex(m(0), m(1), m(2));
+  }
+  const s = L.sampleRegion(d, w, h, w / 2, h / 2, Math.min(w, h) * 0.22);
+  return s ? L.rgbToHex(s.r, s.g, s.b) : '#808080';
+}
+const FAM_NAME = { black: 'Black', charcoal: 'Charcoal', grey: 'Grey', white: 'White', navy: 'Navy', denim: 'Blue', brown: 'Brown', beige: 'Beige', olive: 'Olive', red: 'Red', orange: 'Orange', yellow: 'Yellow', green: 'Green', teal: 'Teal', blue: 'Blue', purple: 'Purple', pink: 'Pink' };
+function itemFromCanvas(canvas, box, fields) {
+  const hex = fields.hex || dominantHex(canvas, box);
+  return { id: newId(), thumb: cropThumb(canvas, box).toDataURL('image/jpeg', 0.85), hex, colorName: fields.colorName || FAM_NAME[W.colorFamily(hex)] || '', cat: fields.cat, name: fields.name, pattern: fields.pattern || 'solid', formality: fields.formality, occasions: fields.occasions, warmth: fields.warmth || 2 };
+}
+async function aiCatalogue(canvases, status) {
+  let added = 0;
+  for (let i = 0; i < canvases.length; i += 4) {
+    const batch = canvases.slice(i, i + 4);
+    status(`Alex is reading your clothes… (${Math.min(i + 4, canvases.length)} of ${canvases.length} photos)`);
+    const j = await gemini('text', W.wardrobeRequest(batch.map((c) => photoBase64(1024, c).split(',')[1])));
+    const r = W.parseWardrobe(j, batch.length);
+    if (r.error) throw new Error(r.error);
+    for (const it of r.items) { WD.items.push(itemFromCanvas(batch[it.photo], it.box, { hex: it.hex, colorName: it.colorName, cat: it.cat, name: it.name, pattern: it.pattern, formality: it.formality, occasions: it.occasions.length ? it.occasions : ['casual'], warmth: it.warmth })); added++; }
+  }
+  await saveWardrobe(); return added;
+}
+function quickTag(canvases, box, done) {
+  const picks = canvases.map(() => ({ cat: null, styles: [] }));
+  box.innerHTML = `<div class="card"><h3>Tag your photos</h3><p class="muted small">One tap each. (Add a Google key and Alex recognises everything automatically.)</p>${canvases.map((c, i) => `<div class="qt"><img src="${cropThumb(c, null, 140).toDataURL('image/jpeg', 0.8)}" alt="Photo ${i + 1}"><div><div class="chips tight" id="qc${i}"></div><div class="chips tight" id="qs${i}" style="margin-top:6px"></div></div></div>`).join('')}<button class="btn gold" id="qtAdd">Add to my wardrobe</button></div>`;
+  canvases.forEach((c, i) => { chipGroup($('qc' + i), CAT_CHIPS, null, (v) => { picks[i].cat = v; }); multiChips($('qs' + i), STYLE_CHIPS, picks[i].styles, () => {}); });
+  $('qtAdd').onclick = async () => {
+    let n = 0; canvases.forEach((c, i) => { const p = picks[i]; if (!p.cat) return; const d = W.defaultsFor(p.cat, p.styles); const hex = dominantHex(c, null); WD.items.push(itemFromCanvas(c, null, { hex, cat: p.cat, name: `${FAM_NAME[W.colorFamily(hex)] || ''} ${W.CATS[p.cat].toLowerCase().replace(/s$/, '')}`.trim(), formality: d.formality, occasions: d.occasions, warmth: d.warmth })); n++; });
+    await saveWardrobe(); box.innerHTML = ''; done(n);
+  };
+}
+async function renderWardrobe(R, el) {
+  await loadWardrobe();
+  el.innerHTML = `<h2>Your wardrobe</h2><p class="muted">Add photos of your clothes, shoes and belts. Laid flat, on a hanger or several together all work. ${gKey ? 'Alex recognises everything automatically.' : ''}</p>
+    ${gKey ? '' : '<div id="wdKey"></div>'}
+    <button class="btn big gold" id="wdAdd">Add photos</button><input id="wdFile" type="file" accept="image/*" multiple hidden>
+    <p id="wdStatus" class="muted small" role="status" aria-live="polite"></p><p id="wdErr" class="error" role="alert" hidden></p>
+    <div id="wdTag"></div><div id="wdGrid"></div>
+    <dialog id="wdDlg" class="dlg"></dialog>`;
+  if (!gKey) { $('wdKey').innerHTML = keyBoxHtml('With a key, Alex recognises every item from your photos, with nothing to tap.'); bindKeyBox($('wdKey'), () => renderWardrobe(R, el)); }
+  const grid = () => {
+    const g = $('wdGrid'); if (!g) return;
+    if (!WD.items.length) { g.innerHTML = '<div class="card"><p class="muted">Nothing here yet. Add 5 to 10 photos to start. You can always add more later.</p></div>'; return; }
+    g.innerHTML = Object.entries(W.CATS).map(([cat, label]) => { const its = WD.items.filter((i) => i.cat === cat); return its.length ? `<h3 class="section-title">${label} <span class="muted small">${its.length}</span></h3><div class="wd-grid">${its.map((i) => `<figure class="wd-item"><button class="wd-open" data-id="${i.id}" aria-label="Edit ${i.name}"><img src="${i.thumb}" alt="${i.name}"></button><figcaption>${i.name}</figcaption></figure>`).join('')}</div>` : ''; }).join('');
+    g.querySelectorAll('.wd-open').forEach((b) => { b.onclick = () => editItem(b.dataset.id, grid); });
+  };
+  grid();
+  $('wdAdd').onclick = () => $('wdFile').click();
+  $('wdFile').onchange = async (e) => {
+    const files = [...e.target.files].slice(0, 12); e.target.value = ''; if (!files.length) return;
+    const status = (t) => { $('wdStatus').textContent = t; }, err = $('wdErr'); err.hidden = true;
+    try {
+      status('Preparing your photos…');
+      const canvases = []; for (const f of files) canvases.push(await fileToCanvas(f));
+      if (gKey) { const n = await aiCatalogue(canvases, status); status(`Added ${n} item${n === 1 ? '' : 's'} to your wardrobe.`); grid(); }
+      else { status(''); quickTag(canvases, $('wdTag'), (n) => { status(`Added ${n} item${n === 1 ? '' : 's'}.`); grid(); }); }
+    } catch (ex) {
+      status(''); err.textContent = `${ex.message || 'Something went wrong.'} You can tag the photos yourself instead.`; err.hidden = false;
+      try { const canvases = []; for (const f of files) canvases.push(await fileToCanvas(f)); quickTag(canvases, $('wdTag'), (n) => { status(`Added ${n} item${n === 1 ? '' : 's'}.`); err.hidden = true; grid(); }); } catch { /* keep the error */ }
+    }
+  };
+}
+function editItem(id, after) {
+  const it = WD.items.find((x) => x.id === id), dlg = $('wdDlg'); if (!it) return;
+  const draft = { name: it.name, cat: it.cat, occasions: [...it.occasions] };
+  dlg.innerHTML = `<img src="${it.thumb}" alt="" style="width:100%;max-height:220px;object-fit:contain;border-radius:12px"><label class="field-label" for="eiName">Name</label><input id="eiName" type="text" value="${it.name.replace(/"/g, '&quot;')}" style="width:100%"><label class="field-label">Type</label><div class="chips tight" id="eiCat"></div><label class="field-label">Suits</label><div class="chips tight" id="eiOcc"></div><div class="row" style="margin-top:14px"><button class="btn primary" id="eiSave">Save</button><button class="btn secondary" id="eiDel">Remove</button></div><button class="btn link" id="eiClose">Close</button>`;
+  chipGroup($('eiCat'), CAT_CHIPS, draft.cat, (v) => { draft.cat = v; });
+  multiChips($('eiOcc'), W.W_OCC.map((o) => [o, o.charAt(0).toUpperCase() + o.slice(1)]), draft.occasions, () => {});
+  $('eiSave').onclick = async () => { it.name = $('eiName').value.trim().slice(0, 60) || it.name; it.cat = draft.cat; it.occasions = draft.occasions.length ? draft.occasions : ['casual']; await saveWardrobe(); dlg.close(); after(); };
+  $('eiDel').onclick = async () => { WD.items = WD.items.filter((x) => x.id !== id); await saveWardrobe(); dlg.close(); after(); };
+  $('eiClose').onclick = () => dlg.close();
+  dlg.showModal ? dlg.showModal() : dlg.setAttribute('open', '');
+}
+
+/* ---------- Today tab ---------- */
+const T = { mood: null, idx: 0, hot: false, img: null, busy: false, wore: null };
+async function renderToday(R, el) {
+  await loadWardrobe();
+  if (!T.mood) T.mood = W.defaultMood();
+  const hr = new Date().getHours(), greet = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+  if (!WD.items.length) {
+    el.innerHTML = `<div class="today-head"><p class="eyebrow">${greet}</p><h2>What shall we wear today?</h2></div>
+      <div class="card"><h3>Let's set up your wardrobe</h3><p class="muted">Take or upload photos of your clothes, shoes and belts once. After that, Alex plans your outfit every morning in one tap, with shoes, belt and a fragrance.</p><button class="btn big gold" id="tdSetup">Add my wardrobe</button></div>`;
+    $('tdSetup').onclick = () => setTab('wardrobe'); return;
+  }
+  const res = W.suggestOutfits(WD.items, { mood: T.mood, season: R.season.name, history: wear.get(), dateKey: dayKey(), n: 5, hot: T.hot });
+  const o = res.outfits.length ? res.outfits[T.idx % res.outfits.length] : null;
+  const frag = W.fragranceFor(T.mood, T.hot);
+  el.innerHTML = `<div class="today-head"><p class="eyebrow">${greet}</p><h2>Today's outfit</h2></div>
+    <label class="field-label">How are you feeling today?</label><div class="chips" id="tdMood"></div>
+    <label class="check-row"><input type="checkbox" id="tdHot" ${T.hot ? 'checked' : ''}> <span>It is hot today</span></label>
+    <div id="tdBody"></div>`;
+  chipGroup($('tdMood'), W.MOODS, T.mood, (v) => { T.mood = v; T.idx = 0; T.img = null; renderToday(R, el); });
+  $('tdHot').onchange = (e) => { T.hot = e.target.checked; T.img = null; renderToday(R, el); };
+  const body = $('tdBody');
+  if (!o) { body.innerHTML = `<div class="card"><h3>Nothing to suggest yet</h3>${res.missing.map((m) => `<p>${m}</p>`).join('')}<button class="btn secondary" id="tdAddMore">Add more clothes</button></div>`; $('tdAddMore').onclick = () => setTab('wardrobe'); return; }
+  const pcs = W.outfitPieces(o);
+  body.innerHTML = `<div class="card outfit-card"><div class="pcs">${pcs.map((p) => `<figure><img src="${p.item.thumb}" alt="${p.item.name}"><figcaption><b>${SLOT[p.slot]}</b>${p.item.name}</figcaption></figure>`).join('')}</div>
+      <div class="why">${o.why.map((w) => `<p>${w}</p>`).join('')}</div></div>
+    <div class="card frag-card"><p class="eyebrow">Fragrance</p><p><b>${frag.note}</b></p><p class="muted small">Strength: ${frag.strength}. ${frag.tip}</p></div>
+    ${res.missing.length ? `<div class="note"><b>To complete this:</b> ${res.missing.slice(0, 2).join(' ')}</div>` : ''}
+    <div class="row"><button class="btn secondary" id="tdShuffle">Show another</button><button class="btn primary" id="tdWear">${T.wore === (o.parts.top || o.parts.onepiece).id ? 'Logged ✓' : "I'm wearing this"}</button></div>
+    <button class="btn big gold" id="tdOnMe">Show me wearing this</button>
+    <div id="tdImgBox"></div>`;
+  $('tdShuffle').onclick = () => { T.idx++; T.img = null; renderToday(R, el); };
+  $('tdWear').onclick = () => { wear.add(Object.values(o.parts).map((x) => x.id)); T.wore = (o.parts.top || o.parts.onepiece).id; $('tdWear').textContent = 'Logged ✓'; };
+  $('tdOnMe').onclick = () => showOnMe(R, o);
+  if (T.img) showOutfitImage();
+}
+function showOutfitImage() {
+  const box = $('tdImgBox'); if (!box || !T.img) return;
+  box.innerHTML = `<figure class="onme"><img src="${T.img}" alt="You wearing today's outfit"></figure><a class="btn secondary" download="my-outfit.png" href="${T.img}">Save this picture</a><p class="muted small">AI pictures are an approximation. Check the real fit and colours on the hanger.</p>`;
+}
+async function showOnMe(R, o) {
+  const box = $('tdImgBox'); if (!box || T.busy) return;
+  if (!gKey) { box.innerHTML = keyBoxHtml('Realistic pictures of you in this outfit use Google image AI.'); bindKeyBox(box, () => showOnMe(R, o)); return; }
+  await restoreSelfie();
+  if (!S.photo) { box.innerHTML = `<div class="note">Alex needs a photo of you for this. <button class="btn secondary" id="tdScan" style="margin-top:8px">Take a selfie</button></div>`; $('tdScan').onclick = () => { S.quick = true; S.step = 2; showScreen('wizard'); renderStep(); }; return; }
+  const consented = store.get('ss.gconsent') === '1';
+  if (!consented) { box.innerHTML = `<label class="check-row"><input type="checkbox" id="tdConsent"> <span>I agree my photo and these clothes are sent to Google to create this picture.</span></label><button class="btn primary" id="tdGoOk">Continue</button>`; $('tdGoOk').onclick = () => { if ($('tdConsent').checked) { store.set('ss.gconsent', '1'); showOnMe(R, o); } }; return; }
+  T.busy = true; box.innerHTML = '<div class="spinner" aria-hidden="true"></div><p class="muted small" role="status">Alex is dressing you… this takes 20 to 40 seconds.</p>';
+  try {
+    const pcs = W.outfitPieces(o);
+    const req = W.outfitImageRequest(photoBase64(1024).split(',')[1], pcs.map((p) => p.item.thumb.split(',')[1]), W.outfitImagePrompt(o, T.mood));
+    const out = L.parseGeminiImage(await gemini('image', req));
+    if (out.error) throw new Error(out.error);
+    T.img = `data:${out.mime};base64,${out.data}`; showOutfitImage();
+  } catch (e) { box.innerHTML = `<p class="error" role="alert">${e.message}</p><button class="btn secondary" id="tdRetry">Try again</button>`; $('tdRetry').onclick = () => showOnMe(R, o); }
+  finally { T.busy = false; }
+}
+
+/* ---------- More tab (menu + settings) ---------- */
+function renderMore(R, el) {
+  el.innerHTML = `<h2>More</h2>
+    <div class="menu">
+      <button class="menu-item" data-go="look"><b>My style profile</b><span>Face shape, colours, signature look</span></button>
+      <button class="menu-item" data-go="hair"><b>Hair and grooming</b><span>Cuts, beard and hair colour for your face</span></button>
+      <button class="menu-item" data-go="colors"><b>My colours</b><span>Your palette, metals and what to avoid</span></button>
+      <button class="menu-item" data-go="outfits"><b>Outfit and shopping ideas</b><span>Looks to build, accessories and where to spend</span></button>
+    </div>
+    <h3 class="section-title">Settings</h3>
+    <div class="card" id="setCard">
+      <p><b>Google key:</b> ${gKey ? 'saved on this device' : 'not added yet'}</p>
+      ${gKey ? '<button class="btn secondary" id="setForget">Remove my key</button>' : '<div id="setKey"></div>'}
+      <details class="muted small"><summary>Model names</summary><label class="field-label" for="setText">Reads photos (text model)</label><input id="setText" type="text" value="${gTextModel}" style="width:100%"><label class="field-label" for="setImg">Makes pictures (image model)</label><input id="setImg" type="text" value="${gModel}" style="width:100%"></details>
+      <label class="check-row"><input type="checkbox" id="setSelfie" ${store.get('ss.selfie') === '1' ? 'checked' : ''} ${S.photo ? '' : 'disabled'}> <span>Remember my selfie on this device, so I do not need to scan again${S.photo ? '' : ' (scan a selfie first)'}.</span></label>
+      <button class="btn secondary" id="setEdit">Edit my details</button>
+      <button class="btn secondary" id="setRescan">Redo my selfie</button>
+      <button class="btn secondary" id="setClear">Clear everything on this device</button>
+    </div>${DISCLAIMER}`;
+  el.querySelectorAll('.menu-item').forEach((b) => { b.onclick = () => setTab(b.dataset.go); });
+  if (gKey) $('setForget').onclick = () => { gKey = ''; store.del('ss.gkey'); store.del('ss.gconsent'); renderMore(R, el); }; else { $('setKey').innerHTML = keyBoxHtml('Needed for reading your wardrobe photos and for realistic pictures.'); bindKeyBox($('setKey'), () => renderMore(R, el)); }
+  const nm = (id, key, set) => { $(id).onchange = (e) => { const v = e.target.value.trim(); if (/^[a-z0-9._-]+$/i.test(v)) { set(v); store.set(key, v); } else e.target.value = key === 'ss.gtext' ? gTextModel : gModel; }; };
+  nm('setText', 'ss.gtext', (v) => { gTextModel = v; }); nm('setImg', 'ss.gmodel', (v) => { gModel = v; });
+  $('setSelfie').onchange = (e) => rememberSelfie(e.target.checked);
+  $('setEdit').onclick = () => { S.quick = false; S.step = 1; showScreen('wizard'); renderStep(); };
+  $('setRescan').onclick = () => { S.quick = true; S.step = 2; S.lm = null; S.photo = null; S.manual = false; showScreen('wizard'); renderStep(); };
+  $('setClear').onclick = async () => { if (!confirm('Clear your profile, wardrobe, photo and key from this device?')) return; await idb.del('wardrobe'); await idb.del('selfie'); for (const k of ['ss.wear', 'ss.selfie', 'ss.gkey', 'ss.gconsent']) store.del(k); WD.items = []; WD.loaded = true; gKey = ''; T.img = null; resetAll(); };
+}
+
+/* ---------- Boot ---------- */
+showScreen('welcome');
+if (DEMO && new URLSearchParams(location.search).get('go') === 'results') {
+  // Test hook: jump straight to a populated results screen with a synthetic face
+  S.step = 2; showScreen('wizard'); renderStep(); $('btnDemo').click();
+  P.quiz.answers = [0, 2, 2, 1]; P.quiz.setting = 'smart'; P.body = { chest: 100, waist: 85, hips: 98 }; P.heightCm = 178; P.done = true;
+  showResults('look');
+}
+
+restoreSelfie();

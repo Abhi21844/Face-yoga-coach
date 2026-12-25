@@ -35,3 +35,9 @@ Files: `data.js` (styling knowledge), `logic.js` (pure, tested), `app.js` (UI, c
 - **Consultation:** step 1 asks occasion, goals, budget and things to avoid. They shape the verdict, outfit order and shopping advice.
 - **Verdict:** right after the scan Alex says how you look: headline, what is working, what to work on first. It starts speaking when results open (if the browser allows) and is always written too.
 - **Realistic previews ("See me" tab):** uses Google's image AI with **your own key** (get one at aistudio.google.com/apikey). The key is kept only in this browser's localStorage. The photo is sent to Google only when you press Generate, after you tick the consent box. Default model `gemini-2.5-flash-image`; it can be changed under Settings if Google renames it. Costs a few cents per picture on your Google account. Not available in kiosk mode unless a key is pasted for the session.
+
+## Daily wardrobe ("Today" and "Wardrobe" tabs)
+- **One selfie to start.** The questionnaire is optional (Alex tab, "Make Alex's advice more personal").
+- **Wardrobe:** add photos of clothes, shoes and belts. With a Google key, Alex recognises every item (type, colour, formality, occasions including Indian wear). Without one, tag each photo with one tap. Items are kept in this browser (IndexedDB), never uploaded except for the recognition request.
+- **Today:** choose a mood (casual, work, formal, ethnic, party, date, active; weekdays default to work). Alex builds an outfit from your own clothes with shoes, belt and accessory, a matching fragrance, and what to buy to complete it. It avoids repeating what you wore in the last 3 days ("I'm wearing this").
+- **Show me wearing this:** realistic, full-length picture of you in the outfit via Google image AI, using your selfie and your garment photos. Needs the key and a consent tick. "Remember my selfie" (More tab) avoids rescanning each morning.
