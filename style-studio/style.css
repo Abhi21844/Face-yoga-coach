@@ -171,3 +171,27 @@ details summary { cursor: pointer; margin-top: 6px; }
 .quick .progress, .quick .nav-row { display: none; }
 #personalise summary { cursor: pointer; }
 #scanWho { margin-bottom: 18px; }
+
+/* ---- Today / Wardrobe / More ---- */
+.today-head h2 { margin-bottom: 8px; }
+.outfit-card .pcs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.outfit-card figure, .wd-item { margin: 0; text-align: center; }
+.outfit-card img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 14px; background: var(--line); display: block; }
+.outfit-card figcaption { font-size: .78rem; color: var(--muted); margin-top: 4px; line-height: 1.25; }
+.outfit-card figcaption b { display: block; color: var(--ink); font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; }
+.why { margin-top: 12px; } .why p { margin: 0 0 4px; font-size: .94rem; }
+.frag-card { border-left: 3px solid var(--gold); }
+.onme img { width: 100%; border-radius: 16px; display: block; }
+.onme { margin: 14px 0 10px; }
+.wd-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.wd-open { border: 0; padding: 0; background: none; width: 100%; cursor: pointer; }
+.wd-item img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 12px; background: var(--line); display: block; }
+.wd-item figcaption { font-size: .74rem; color: var(--muted); margin-top: 4px; line-height: 1.2; }
+.qt { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.qt img { width: 70px; height: 70px; object-fit: cover; border-radius: 10px; flex: none; }
+.dlg { border: 1px solid var(--line); border-radius: 18px; padding: 16px; background: var(--card); color: var(--ink); width: min(92vw, 420px); }
+.dlg::backdrop { background: rgba(0,0,0,.5); }
+.menu { display: flex; flex-direction: column; gap: 10px; }
+.menu-item { text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; color: var(--ink); font: inherit; cursor: pointer; display: flex; flex-direction: column; }
+.menu-item b { font-family: var(--serif); font-size: 1.05rem; } .menu-item span { color: var(--muted); font-size: .88rem; }
+.back-more { text-align: left; padding-left: 0; }
